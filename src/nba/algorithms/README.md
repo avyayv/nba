@@ -1,4 +1,4 @@
-# The math
+# The Math
 
 Everything that turns clean possessions into ratings lives in this folder. Read the
 files in this order; each one is short and starts with its own derivation.
@@ -10,7 +10,7 @@ files in this order; each one is short and starts with its own derivation.
 | 3 | [`stats.py`](stats.py) | The 16 box-score rates DARKO projects, and what each is "per" |
 | 4 | [`filters.py`](filters.py) | Two projections per stat: an exponential decay and a Kalman filter |
 | 5 | [`projections.py`](projections.py) | Tuning both filters, then blending them into one projection |
-| 6 | [`dpm.py`](dpm.py) | Box DPM, on/off DPM, and the blend into DPM |
+| 6 | [`avpm.py`](avpm.py) | Box AvPM, on/off AvPM, and the blend into AvPM |
 
 Data collection (the NBA API client, game parsing, possession credit, garbage time) is
 in [`../data/`](../data). Wiring it all together each night is in
@@ -33,7 +33,7 @@ One regression row per stint:
 
 - `oᵢ` is player *i*'s offensive rating and `dⱼ` is player *j*'s defensive rating
   (positive means better defense).
-- Each row is weighted by `poss`, times an optional extra weight. On/off DPM uses
+- Each row is weighted by `poss`, times an optional extra weight. On/off AvPM uses
   that extra weight to fade old games.
 
 With `X` the 0/1 design matrix and `W` the weights, the fit minimises
@@ -107,9 +107,9 @@ For each stat:
    gradient-boosted tree over both filters plus sample size and rest. The model keeps
    whichever does best on the held-out season.
 
-## 6. DPM
+## 6. AvPM
 
-**Box DPM** maps projected box-score rates to points per 100 possessions. The features
+**Box AvPM** maps projected box-score rates to points per 100 possessions. The features
 are:
 
 - per-100 counting rates;
@@ -120,7 +120,7 @@ The weights come from a weighted ridge regression of RAPM on those features, one
 per player-season. The target is three-season RAPM (the season and its neighbours) for
 stability, weighted by possessions. It is fit separately for offense and defense.
 
-**On/off DPM** is RAPM (step 2) where each stint gets the extra weight
+**On/off AvPM** is RAPM (step 2) where each stint gets the extra weight
 `0.5^(days ago / 365)`, so it tracks current form.
 
 **The blend.** With `P` the player's career possessions on that side of the ball:
@@ -128,10 +128,10 @@ stability, weighted by possessions. It is fit separately for offense and defense
 ```
 w_off = P / (P + 10,000)      w_def = P / (P + 6,000)
 
-DPM_off = w_off · OnOff_off + (1 − w_off) · Box_off
-DPM_def = w_def · OnOff_def + (1 − w_def) · Box_def
-DPM     = DPM_off + DPM_def
+AvPM_off = w_off · OnOff_off + (1 − w_off) · Box_off
+AvPM_def = w_def · OnOff_def + (1 − w_def) · Box_def
+AvPM     = AvPM_off + AvPM_def
 ```
 
-A rookie's DPM is mostly box score. A veteran with several seasons of possessions is
+A rookie's AvPM is mostly box score. A veteran with several seasons of possessions is
 mostly on/off.

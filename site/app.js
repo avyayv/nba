@@ -1,4 +1,4 @@
-// APM terminal: a hash-routed single page over the JSON in data/.
+// AvPM terminal: a hash-routed single page over the nightly JSON in data/ and the /api.
 const TEAM_NAMES = {
   ATL: "Atlanta", BOS: "Boston", BKN: "Brooklyn", CHA: "Charlotte", CHI: "Chicago", CLE: "Cleveland",
   DAL: "Dallas", DEN: "Denver", DET: "Detroit", GSW: "Golden State", HOU: "Houston", IND: "Indiana",
@@ -8,13 +8,19 @@ const TEAM_NAMES = {
 };
 const STAT_ORDER = ["minutes", "pts", "fg2a", "fg2_pct", "fg3a", "fg3_pct", "fta", "ft_pct", "pfd", "ast", "tov", "oreb", "dreb", "stl", "blk", "pf"];
 const SHORT = { minutes: "MIN/G", pts: "PTS", fg2a: "2PA", fg2_pct: "2P%", fg3a: "3PA", fg3_pct: "3P%", fta: "FTA", ft_pct: "FT%", pfd: "FOULS DRAWN", ast: "AST", tov: "TOV", oreb: "OREB", dreb: "DREB", stl: "STL", blk: "BLK", pf: "FOULS" };
+const KINDS = ["Highlights", "Dunks", "Three-Pointers", "Blocks", "Assists", "Steals", "Layups"];
 
 const app = document.getElementById("app");
 const tip = document.getElementById("tip");
 const cache = new Map();
+const getJSON = (url) => fetch(url).then(async (r) => { const body = await r.json().catch(() => ({})); if (!r.ok) throw new Error(body.error || `${url}: ${r.status}`); return body; });
 const load = (path) => {
-  if (!cache.has(path)) cache.set(path, fetch(`data/${path}`).then((r) => { if (!r.ok) throw new Error(`${path}: ${r.status}`); return r.json(); }));
+  if (!cache.has(path)) cache.set(path, getJSON(`data/${path}`));
   return cache.get(path);
+};
+const api = (path, params = {}) => {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== "" && v != null)).toString();
+  return getJSON(`/api${path}${q ? `?${q}` : ""}`);
 };
 
 // ---------------------------------------------------------------- formatting
@@ -23,8 +29,10 @@ const sg = (v, d = 2) => (v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : " "
 const tone = (v) => (v == null ? "" : v > 0.005 ? "pos" : v < -0.005 ? "neg" : "");
 const fx = (v, d = 1) => (v == null ? "–" : v.toFixed(d));
 const int = (v) => (v == null ? "–" : Math.round(v).toLocaleString("en-US"));
-const day = (iso, opts = { month: "short", day: "numeric" }) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", opts).toUpperCase();
+const day = (iso, opts = { month: "short", day: "numeric" }) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", opts).toUpperCase();
+const secs = (n) => `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, "0")}`;
 const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const surname = (n) => { const w = n.split(" "); return /^(Jr\.?|Sr\.?|II|III|IV)$/.test(w.at(-1)) ? w.at(-2) : w.at(-1); };
 const BLOCKS = "▁▂▃▄▅▆▇█";
 const spark = (a, n = 16) => {
   const v = (a || []).filter((x) => x != null).slice(-n);
@@ -40,7 +48,6 @@ const diverge = (v, max, w = 12) => {
   const right = v > 0 ? "█".repeat(n) + " ".repeat(w - n) : " ".repeat(w);
   return `<span class="neg">${left}</span><span class="dim">│</span><span class="pos">${right}</span>`;
 };
-const surname = (n) => { const w = n.split(" "); return /^(Jr\.?|Sr\.?|II|III|IV)$/.test(w.at(-1)) ? w.at(-2) : w.at(-1); };
 const headshot = (id) => `https://cdn.nba.com/headshots/nba/latest/260x190/${id}.png`;
 
 function niceTicks(lo, hi, n = 4) {
@@ -103,7 +110,7 @@ function lineChart(el, { dates, seasons, teams, series }) {
     const vals = series.flatMap((s) => s.values).filter((v) => v != null);
     const tk = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals)), lo = tk[0], hi = tk.at(-1);
     const X = (i) => m.l + (i / (n - 1)) * (w - m.l - m.r), Y = (v) => m.t + ((hi - v) / (hi - lo)) * (h - m.t - m.b);
-    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(series.map((x) => x.label).join(", "))} over time">`;
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(series.map((x) => x.label).join(", "))} Over Time">`;
     for (const t of tk) s += `<line class="${t === 0 ? "zero" : "grid-l"}" x1="${m.l}" x2="${w - m.r}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 6}" y="${Y(t)}" dy="0.32em" text-anchor="end">${t > 0 ? "+" : t < 0 ? "−" : ""}${Math.abs(t)}</text>`;
     let st = 0;
     for (let i = 1; i <= n; i++) {
@@ -136,37 +143,89 @@ function lineChart(el, { dates, seasons, teams, series }) {
   resizers = [draw];
 }
 
+// -------------------------------------------------------------------- film
+// Clips render as tiles; clicking one opens the player. `reel` is the list being browsed,
+// so N and P step through it.
+let reel = [], current = null;
+const clipStore = new Map();
+const remember = (clips) => { clips.forEach((c) => clipStore.set(c.id, c)); return clips; };
+const tile = (c) => `<button type="button" class="tile" data-clip="${esc(c.id)}">
+  <span class="thumb"><img src="${esc(c.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer"><em>${secs(c.duration)}</em><i>${esc(c.kind)}</i></span>
+  <b>${esc(c.title)}</b><span class="dim">${esc(c.matchup || c.teams.map((t) => t.abbr).join(" · "))} · ${day(c.gameDate)}</span></button>`;
+const clipRow = (c) => `<tr data-clip="${esc(c.id)}"><td class="l mini"><img src="${esc(c.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer"></td><td class="l w wrap">${esc(c.title)}</td><td class="dim">${day(c.gameDate)}</td></tr>`;
+function wireClips(el, list) {
+  reel = list;
+  el.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-clip]");
+    if (t) openClip(clipStore.get(t.dataset.clip));
+  });
+}
+
+const overlay = document.getElementById("player");
+function openClip(c) {
+  if (!c) return;
+  current = c.id;
+  const i = reel.findIndex((x) => x.id === c.id);
+  overlay.innerHTML = `<div class="pv" role="dialog" aria-modal="true" aria-label="${esc(c.title)}">
+    <h2>▶ Now Playing <span class="ctl"><span class="dim">${i >= 0 ? `${i + 1} / ${reel.length}` : ""}</span>
+      <span class="tabs"><button type="button" data-go="-1" ${i > 0 ? "" : "disabled"}>Prev [P]</button><button type="button" data-go="1" ${i >= 0 && i < reel.length - 1 ? "" : "disabled"}>Next [N]</button><button type="button" data-close>Close [Esc]</button></span></span></h2>
+    <video src="${esc(c.video)}" poster="${esc(c.thumbnail)}" controls autoplay playsinline></video>
+    <div class="pv-meta"><p class="w">${esc(c.title)}</p>
+      <p class="dim">${esc(c.matchup)} · ${day(c.gameDate, { month: "short", day: "numeric", year: "numeric" })} · ${esc(c.kind)} · ${secs(c.duration)}</p>
+      <p>${c.players.map((p) => `<a href="#/film?player=${encodeURIComponent(p.name)}">${esc(p.name)}</a>`).join(" · ") || ""}</p>
+      <p class="dim">Source: <a href="${esc(c.sourceUrl)}" target="_blank" rel="noopener">ESPN</a> · Clip ${esc(c.id)} · <a href="/api/clips/${esc(c.id)}">JSON</a></p></div></div>`;
+  overlay.hidden = false;
+  overlay.querySelector("[data-close]").focus();
+}
+function closeClip() {
+  overlay.querySelector("video")?.pause();
+  overlay.hidden = true;
+  overlay.innerHTML = "";
+}
+function stepClip(d) {
+  const i = reel.findIndex((x) => x.id === current);
+  if (i >= 0 && reel[i + d]) openClip(reel[i + d]);
+}
+overlay.addEventListener("click", (e) => {
+  if (e.target === overlay || e.target.closest("[data-close]")) closeClip();
+  const go = e.target.closest("[data-go]");
+  if (go) stepClip(+go.dataset.go);
+  if (e.target.closest("a[href^='#']")) closeClip();
+});
+
 // --------------------------------------------------------------------- views
 async function playersView() {
   const [players, teams] = await Promise.all([load("players.json"), load("teams.json")]);
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
-  const rank = new Map([...rot].sort((a, b) => b.dpm - a.dpm).map((p, i) => [p.id, i + 1]));
-  const state = { scope: "rot", team: "", key: "dpm", desc: true };
+  const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
+  const state = { scope: "rot", team: "", key: "avpm", desc: true };
   const movers = rot.filter((p) => p.d30 != null).sort((a, b) => b.d30 - a.d30);
   const bins = new Map();
-  for (const p of rot) { const b = Math.max(-5, Math.min(9, Math.floor(p.dpm))); bins.set(b, (bins.get(b) || 0) + 1); }
+  for (const p of rot) { const b = Math.max(-5, Math.min(9, Math.floor(p.avpm))); bins.set(b, (bins.get(b) || 0) + 1); }
   const maxBin = Math.max(...bins.values());
   const maxNet = Math.max(...teams.map((t) => Math.abs(t.net)));
 
   app.innerHTML = `<div class="grid">
     <section class="p">
-      <h2>1) DPM leaders <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
-        <span class="tabs"><select id="team" aria-label="Team"><option value="">All teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
+      <h2>1) AvPM Leaders <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
+        <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
       <div class="scroll"><table class="t" id="board"><thead><tr>
-        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("dpm", "DPM")}${th("o", "Off")}${th("d", "Def")}
-        ${th("box", "Box", "hide-sm")}${th("onoff", "On/off", "hide-sm")}${th("min", "Min", "hide-sm")}${th("d30", "30D")}<th class="l hide-sm">Trend</th>
+        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}${th("o", "Off")}${th("d", "Def")}
+        ${th("box", "Box", "hide-sm")}${th("onoff", "On/Off", "hide-sm")}${th("min", "Min", "hide-sm")}${th("d30", "30D")}<th class="l hide-sm">Trend</th>
       </tr></thead><tbody id="rows"></tbody></table></div>
     </section>
     <div class="stack">
-      <section class="p"><h2>2) 30-day movers</h2><table class="t"><tbody>
+      <section class="p"><h2>2) Latest Film <span class="ctl"><a class="tabs" href="#/film"><button type="button" tabindex="-1">Film Room</button></a></span></h2>
+        <table class="t clips" id="latest"><tbody><tr><td class="l dim">Loading Clips…</td></tr></tbody></table></section>
+      <section class="p"><h2>3) 30-Day Movers</h2><table class="t"><tbody>
         ${movers.slice(0, 6).map((p) => `<tr data-id="${p.id}"><td class="pos">▲</td><td class="l w">${esc(p.name)}</td><td class="l dim">${p.team}</td><td class="pos">${sg(p.d30)}</td></tr>`).join("")}
         ${movers.slice(-6).reverse().map((p) => `<tr data-id="${p.id}"><td class="neg">▼</td><td class="l w">${esc(p.name)}</td><td class="l dim">${p.team}</td><td class="neg">${sg(p.d30)}</td></tr>`).join("")}
       </tbody></table></section>
-      <section class="p"><h2>3) DPM distribution <span class="ctl dim">${rot.length} rotation players</span></h2><table class="t"><tbody>
+      <section class="p"><h2>4) AvPM Distribution <span class="ctl dim">${rot.length} Rotation Players</span></h2><table class="t"><tbody>
         ${[...Array(15)].map((_, k) => 9 - k).map((b) => `<tr><td class="dim">${b === 9 ? "≥+9" : b === -5 ? "≤−5" : sg(b, 0)}</td><td class="l bars ${b >= 0 ? "pos" : "neg"}">${"█".repeat(Math.round(((bins.get(b) || 0) / maxBin) * 22))}</td><td class="dim">${bins.get(b) || ""}</td></tr>`).join("")}
       </tbody></table></section>
-      <section class="p"><h2>4) Team net rating <span class="ctl"><a class="tabs" href="#/teams"><button type="button" tabindex="-1">All 30</button></a></span></h2><table class="t"><tbody>
+      <section class="p"><h2>5) Team Net Rating <span class="ctl"><a class="tabs" href="#/teams"><button type="button" tabindex="-1">All 30</button></a></span></h2><table class="t"><tbody>
         ${teams.slice(0, 8).map((t) => `<tr data-team="${t.team}"><td class="l w">${t.team}</td><td class="${tone(t.net)}">${sg(t.net)}</td><td class="l bars pos">${"█".repeat(Math.round((Math.abs(t.net) / maxNet) * 12))}</td><td class="dim">${fx(t.wins, 0)}W</td></tr>`).join("")}
       </tbody></table></section>
     </div>
@@ -179,7 +238,7 @@ async function playersView() {
     document.getElementById("count").textContent = `${rows.length}`;
     tbody.innerHTML = rows.map((p) => `<tr data-id="${p.id}">
       <td class="dim">${rank.get(p.id) ?? ""}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
-      <td class="big">${sg(p.dpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
+      <td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
       <td class="hide-sm ${tone(p.box)}">${sg(p.box)}</td><td class="hide-sm ${tone(p.onoff)}">${sg(p.onoff)}</td><td class="hide-sm">${fx(p.min)}</td>
       <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("") || `<tr><td colspan="11" class="l dim">NO PLAYERS MATCH</td></tr>`;
   };
@@ -190,16 +249,22 @@ async function playersView() {
   app.querySelectorAll("tr[data-team]").forEach((tr) => tr.addEventListener("click", () => { location.hash = `#/teams/${tr.dataset.team}`; }));
   onTabs("scope", (v) => { state.scope = v; render(); });
   document.getElementById("team").addEventListener("change", (e) => { state.team = e.target.value; render(); });
+
+  const latest = document.getElementById("latest");
+  api("/clips", { limit: 5 }).then((d) => {
+    latest.tBodies[0].innerHTML = remember(d.clips).map(clipRow).join("") || `<tr><td class="l dim">No Clips Yet</td></tr>`;
+    wireClips(latest, d.clips);
+  }).catch(() => { latest.tBodies[0].innerHTML = `<tr><td class="l dim">Film Room Offline</td></tr>`; });
 }
 
 async function playerView(id) {
   const [p, players, meta] = await Promise.all([load(`players/${id}.json`), load("players.json"), load("meta.json")]);
-  const pool = players.filter((x) => x.gp >= 5 && x.min >= 15).sort((a, b) => b.dpm - a.dpm);
+  const pool = players.filter((x) => x.gp >= 5 && x.min >= 15).sort((a, b) => b.avpm - a.avpm);
   const rank = pool.findIndex((x) => x.id === p.id) + 1;
   const row = players.find((x) => x.id === p.id) || {};
   const s = p.series, n = p.now;
   const statMeta = Object.fromEntries(meta.stats.map((x) => [x.name, x]));
-  const state = { mode: "dpm", range: "all" };
+  const state = { mode: "avpm", range: "all" };
   const weights = (label, total, box, onoff, w) => {
     const on = Math.round(w * 100);
     return `<div><h3><span>${label}</span><span class="${tone(total)}">${sg(total)}</span></h3>
@@ -217,8 +282,8 @@ async function playerView(id) {
     <div class="stack">
       <section class="p"><h2>${esc(p.name)} <span class="ctl dim">${esc(TEAM_NAMES[p.team] || p.team)}</span></h2>
         <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
-          <div><h1>${esc(p.name)}</h1><p>${p.team} ${rank ? `· #${rank} of ${pool.length}` : "· outside rotation"} · ${n.gp} GP</p></div></div>
-        <div class="quote"><span class="v ${tone(n.dpm)}">${sg(n.dpm)}</span><span class="r">DPM, next game</span></div>
+          <div><h1>${esc(p.name)}</h1><p>${p.team} ${rank ? `· #${rank} Of ${pool.length}` : "· Outside Rotation"} · ${n.gp} GP</p></div></div>
+        <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM, Next Game</span></div>
         <dl class="kv">
           <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
           <div><dt>BOX O</dt><dd class="${tone(n.box_o)}">${sg(n.box_o)}</dd></div><div><dt>BOX D</dt><dd class="${tone(n.box_d)}">${sg(n.box_d)}</dd></div>
@@ -227,28 +292,30 @@ async function playerView(id) {
           <div><dt>POSS</dt><dd>${int(n.poss)}</dd></div><div><dt>LAST</dt><dd>${row.last ? day(row.last) : "–"}</dd></div>
         </dl>
       </section>
-      <section class="p"><h2>Weights <span class="ctl dim">by career possessions</span></h2><div class="wt">
+      <section class="p"><h2>Weights <span class="ctl dim">By Career Possessions</span></h2><div class="wt">
         ${weights("OFFENSE", n.o, n.box_o, n.onoff_o, n.wo)}${weights("DEFENSE", n.d, n.box_d, n.onoff_d, n.wd)}</div></section>
     </div>
     <div class="stack">
-      <section class="p"><h2>History <span class="ctl">${tabs("mode", [["dpm", "DPM"], ["od", "Off/Def"], ["parts", "Box/On-off"]], state.mode)} ${tabs("range", [["season", "1S"], ["two", "2S"], ["all", "Max"]], state.range)}</span></h2>
+      <section class="p"><h2>History <span class="ctl">${tabs("mode", [["avpm", "AvPM"], ["od", "Off/Def"], ["parts", "Box/On-Off"]], state.mode)} ${tabs("range", [["season", "1S"], ["two", "2S"], ["all", "Max"]], state.range)}</span></h2>
         <div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
-      <section class="p"><h2>Projected box score <span class="ctl dim">per 100 poss · next game</span></h2><div class="scroll"><table class="t">
+      <section class="p"><h2>Film <span class="ctl"><a class="tabs" href="#/film?player=${encodeURIComponent(p.name)}"><button type="button" tabindex="-1">All Clips</button></a></span></h2>
+        <div class="reel small" id="film"><p class="msg">LOADING CLIPS…</p></div></section>
+      <section class="p"><h2>Projected Box Score <span class="ctl dim">Per 100 Poss · Next Game</span></h2><div class="scroll"><table class="t">
         <thead><tr><th class="l">Stat</th><th>Proj</th><th>Lg</th><th class="l">Percentile</th><th></th></tr></thead><tbody>${projRows}</tbody></table></div></section>
     </div>
   </div>
-  <section class="p"><h2>Game log</h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>Min</th><th>Pts</th><th>2P</th><th>3P</th><th>FT</th><th>Reb</th><th>Ast</th><th>Stl</th><th>Blk</th><th>TO</th><th>+/−</th><th>DPM</th></tr></thead>
+  <section class="p"><h2>Game Log</h2><div class="scroll"><table class="t">
+    <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>Min</th><th>Pts</th><th>2P</th><th>3P</th><th>FT</th><th>Reb</th><th>Ast</th><th>Stl</th><th>Blk</th><th>TO</th><th>+/−</th><th>AvPM</th></tr></thead>
     <tbody>${p.games.map((g) => `<tr><td class="l dim">${day(g.date)}</td><td class="l">${g.home ? "vs" : "@ "} ${g.opp}</td><td>${fx(g.min)}</td><td class="big">${g.pts}</td>
       <td>${g.fg2m}-${g.fg2a}</td><td>${g.fg3m}-${g.fg3a}</td><td>${g.ftm}-${g.fta}</td><td>${g.oreb + g.dreb}</td><td>${g.ast}</td><td>${g.stl}</td><td>${g.blk}</td><td>${g.tov}</td>
-      <td class="${tone(g.plus_minus)}">${sg(g.plus_minus, 0)}</td><td class="${tone(g.dpm)}">${sg(g.dpm)}</td></tr>`).join("")}</tbody></table></div></section>`;
+      <td class="${tone(g.plus_minus)}">${sg(g.plus_minus, 0)}</td><td class="${tone(g.avpm)}">${sg(g.avpm)}</td></tr>`).join("")}</tbody></table></div></section>`;
 
   const draw = () => {
     const seasons = [...new Set(s.season)];
     const keep = state.range === "season" ? seasons.slice(-1) : state.range === "two" ? seasons.slice(-2) : seasons;
     const idx = s.season.map((x, i) => (keep.includes(x) ? i : -1)).filter((i) => i >= 0);
     const pick = (a) => idx.map((i) => a[i]);
-    const series = state.mode === "dpm" ? [{ label: "DPM", color: "#ffa028", values: pick(s.dpm), width: 2 }]
+    const series = state.mode === "avpm" ? [{ label: "AvPM", color: "#ffa028", values: pick(s.avpm), width: 2 }]
       : state.mode === "od" ? [{ label: "OFF", color: "#5ab0ff", values: pick(s.o) }, { label: "DEF", color: "#c78bff", values: pick(s.d) }]
         : [{ label: "BOX", color: "#ffd84d", values: pick(s.box) }, { label: "ON/OFF", color: "#35d06a", values: pick(s.onoff) }];
     document.getElementById("legend").innerHTML = series.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join("");
@@ -257,20 +324,27 @@ async function playerView(id) {
   draw();
   onTabs("mode", (v) => { state.mode = v; draw(); });
   onTabs("range", (v) => { state.range = v; draw(); });
+
+  const film = document.getElementById("film");
+  api(`/players/${p.id}/clips`, { limit: 8 }).then((d) => {
+    film.innerHTML = remember(d.clips).map(tile).join("") || `<p class="msg">NO RECENT CLIPS OF ${esc(surname(p.name).toUpperCase())}</p>`;
+    wireClips(film, d.clips);
+  }).catch(() => { film.innerHTML = `<p class="msg">FILM ROOM OFFLINE</p>`; });
 }
 
 async function teamsView(open) {
   const teams = await load("teams.json");
   const max = Math.max(...teams.map((t) => Math.abs(t.net)));
-  app.innerHTML = `<section class="p"><h2>Team net rating <span class="ctl dim">minutes-weighted player DPM vs average team · click a row</span></h2>
-    <div class="scroll"><table class="t" id="teams"><thead><tr><th>#</th><th class="l">Team</th><th class="l hide-sm"></th><th>Net</th><th class="l pre hide-sm">${" ".repeat(10)}−│+</th><th>Off</th><th>Def</th><th>Wins</th><th class="l hide-sm">Top three</th></tr></thead>
+  app.innerHTML = `<section class="p"><h2>Team Net Rating <span class="ctl dim">Minutes-Weighted Player AvPM Vs. Average Team · Click A Row</span></h2>
+    <div class="scroll"><table class="t" id="teams"><thead><tr><th>#</th><th class="l">Team</th><th class="l hide-sm"></th><th>Net</th><th class="l pre hide-sm">${" ".repeat(10)}−│+</th><th>Off</th><th>Def</th><th>Wins</th><th class="l hide-sm">Top Three</th></tr></thead>
     <tbody>${teams.map((t, i) => {
       const top = [...t.roster].sort((a, b) => b.impact - a.impact).slice(0, 3).map((r) => surname(r.name)).join(", ");
       return `<tr data-team="${t.team}" aria-expanded="false"><td class="dim">${i + 1}</td><td class="l w">${t.team}</td><td class="l dim hide-sm">${esc(TEAM_NAMES[t.team])}</td>
         <td class="big">${sg(t.net)}</td><td class="l pre hide-sm">${diverge(t.net, max)}</td><td class="${tone(t.o)}">${sg(t.o)}</td><td class="${tone(t.d)}">${sg(t.d)}</td>
         <td>${fx(t.wins, 0)}</td><td class="l dim hide-sm">${esc(top)}</td></tr>
-        <tr class="sub" id="roster-${t.team}" hidden><td colspan="9"><table class="t"><thead><tr><th class="l">Player</th><th>Min</th><th>DPM</th><th>Team pts</th></tr></thead>
-          <tbody>${t.roster.map((r) => `<tr data-id="${r.id}"><td class="l w"><a href="#/player/${r.id}">${esc(r.name)}</a></td><td>${fx(r.min)}</td><td class="${tone(r.dpm)}">${sg(r.dpm)}</td><td class="${tone(r.impact)}">${sg(r.impact)}</td></tr>`).join("")}</tbody></table></td></tr>`;
+        <tr class="sub" id="roster-${t.team}" hidden><td colspan="9"><table class="t"><thead><tr><th class="l">Player</th><th>Min</th><th>AvPM</th><th>Team Pts</th></tr></thead>
+          <tbody>${t.roster.map((r) => `<tr data-id="${r.id}"><td class="l w"><a href="#/player/${r.id}">${esc(r.name)}</a></td><td>${fx(r.min)}</td><td class="${tone(r.avpm)}">${sg(r.avpm)}</td><td class="${tone(r.impact)}">${sg(r.impact)}</td></tr>`).join("")}</tbody></table>
+          <p class="sub-act"><a class="tabs" href="#/film?team=${t.team}"><button type="button" tabindex="-1">${esc(TEAM_NAMES[t.team])} Film</button></a></p></td></tr>`;
     }).join("")}</tbody></table></div></section>`;
   resizers = [];
   const toggle = (tr, force) => {
@@ -293,7 +367,7 @@ async function rapmView() {
   const seasons = Object.keys(rapm);
   const state = { season: seasons[0], key: "rapm", desc: true, q: "" };
   app.innerHTML = `<section class="p"><h2>Season RAPM <span class="ctl">${tabs("season", seasons.map((x) => [x, x]), state.season)}
-      <span class="tabs"><input id="q" type="search" placeholder="filter" aria-label="Filter players" autocomplete="off"></span><span id="count" class="dim"></span></span></h2>
+      <span class="tabs"><input id="q" type="search" placeholder="Filter" aria-label="Filter Players" autocomplete="off"></span><span id="count" class="dim"></span></span></h2>
     <div class="scroll"><table class="t" id="board"><thead><tr><th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("rapm", "RAPM")}${th("o", "Off")}${th("d", "Def")}${th("poss", "Poss")}<th class="l hide-sm"></th></tr></thead>
     <tbody id="rows"></tbody></table></div></section>`;
   resizers = [];
@@ -315,38 +389,119 @@ async function rapmView() {
   document.getElementById("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
 }
 
+async function filmView(query = "") {
+  const params = new URLSearchParams(query);
+  const state = { q: params.get("q") || "", team: params.get("team") || "", kind: params.get("kind") || "", date: params.get("date") || "", player: params.get("player") || "", sort: params.get("sort") || "newest", offset: 0 };
+  const summary = await api("/clips/summary").catch(() => null);
+  if (!summary) { app.innerHTML = `<p class="msg">FILM ROOM OFFLINE. The Clip Index Runs Behind /api; Ratings Still Work.</p>`; return; }
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
+  app.innerHTML = `<div class="grid">
+    <section class="p"><h2>Film Room <span class="ctl">
+        <span class="tabs"><input id="fq" type="search" placeholder="Search Clips" aria-label="Search Clips" value="${esc(state.q)}" autocomplete="off"></span>
+        <span class="tabs"><select id="fteam" aria-label="Team">${opt("", "All Teams", state.team)}${Object.keys(TEAM_NAMES).map((t) => opt(t, t, state.team)).join("")}</select></span>
+        <span class="tabs"><select id="fkind" aria-label="Kind">${opt("", "All Kinds", state.kind)}${KINDS.map((k) => opt(k, k, state.kind)).join("")}</select></span>
+        <span class="tabs"><select id="fdate" aria-label="Date">${opt("", "All Dates", state.date)}${summary.dates.map((d) => opt(d, day(d), state.date)).join("")}</select></span>
+        ${tabs("fsort", [["newest", "Newest"], ["oldest", "Oldest"], ["shortest", "Shortest"]], state.sort)}
+        <span id="fcount" class="dim"></span></span></h2>
+      ${state.player ? `<p class="chip">Player: <b>${esc(state.player)}</b> <a href="#/film">Clear</a></p>` : ""}
+      <div class="reel" id="reel"></div>
+      <p class="more"><button type="button" class="tabs-btn" id="fmore" hidden>Load More</button></p>
+    </section>
+    <div class="stack">
+      <section class="p"><h2>By Kind</h2><table class="t"><tbody>${Object.entries(summary.kinds).map(([k, c]) => `<tr data-kind="${esc(k)}"><td class="l w">${esc(k)}</td><td class="l bars">${"█".repeat(Math.round((c / Math.max(1, ...Object.values(summary.kinds))) * 16))}</td><td class="dim">${c}</td></tr>`).join("")}</tbody></table></section>
+      <section class="p"><h2>By Team</h2><table class="t"><tbody>${Object.entries(summary.teams).filter(([t]) => TEAM_NAMES[t]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t, c]) => `<tr data-fteam="${t}"><td class="l w">${t}</td><td class="l dim">${esc(TEAM_NAMES[t])}</td><td class="dim">${c}</td></tr>`).join("")}</tbody></table></section>
+      <section class="p"><h2>Index</h2><dl class="kv one"><div><dt>CLIPS</dt><dd>${int(summary.total)}</dd></div><div><dt>SOURCE</dt><dd>${esc(summary.source)}</dd></div>
+        <div><dt>SYNCED</dt><dd>${summary.lastSync ? day(summary.lastSync) + " " + summary.lastSync.slice(11, 16) + " UTC" : "–"}</dd></div></dl></section>
+    </div></div>`;
+  resizers = [];
+  const reelEl = document.getElementById("reel"), more = document.getElementById("fmore");
+  let shown = [];
+  const fetchPage = async (append) => {
+    if (!append) { state.offset = 0; shown = []; reelEl.innerHTML = `<p class="msg">SEARCHING…</p>`; }
+    const d = await api("/clips", { q: state.q, team: state.team, kind: state.kind, date: state.date, player: state.player, sort: state.sort, limit: 24, offset: state.offset });
+    shown = shown.concat(remember(d.clips));
+    reel = shown;
+    reelEl.innerHTML = shown.map(tile).join("") || `<p class="msg">NO CLIPS MATCH. Try Fewer Words Or Clear A Filter.</p>`;
+    document.getElementById("fcount").textContent = `${d.total}`;
+    more.hidden = !d.hasMore;
+    state.offset = shown.length;
+  };
+  const sync = () => {
+    const q = new URLSearchParams(Object.entries({ q: state.q, team: state.team, kind: state.kind, date: state.date, player: state.player, sort: state.sort === "newest" ? "" : state.sort }).filter(([, v]) => v)).toString();
+    history.replaceState(null, "", `#/film${q ? `?${q}` : ""}`);
+    fetchPage(false);
+  };
+  reelEl.addEventListener("click", (e) => { const t = e.target.closest("[data-clip]"); if (t) openClip(clipStore.get(t.dataset.clip)); });
+  let timer;
+  document.getElementById("fq").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; sync(); }, 250); });
+  document.getElementById("fteam").addEventListener("change", (e) => { state.team = e.target.value; sync(); });
+  document.getElementById("fkind").addEventListener("change", (e) => { state.kind = e.target.value; sync(); });
+  document.getElementById("fdate").addEventListener("change", (e) => { state.date = e.target.value; sync(); });
+  onTabs("fsort", (v) => { state.sort = v; sync(); });
+  more.addEventListener("click", () => fetchPage(true));
+  app.querySelectorAll("tr[data-kind]").forEach((tr) => tr.addEventListener("click", () => { state.kind = tr.dataset.kind; document.getElementById("fkind").value = state.kind; sync(); }));
+  app.querySelectorAll("tr[data-fteam]").forEach((tr) => tr.addEventListener("click", () => { state.team = tr.dataset.fteam; document.getElementById("fteam").value = state.team; sync(); }));
+  await fetchPage(false);
+  const clipId = params.get("clip");
+  if (clipId) api(`/clips/${encodeURIComponent(clipId)}`).then((c) => openClip(remember([c])[0])).catch(() => {});
+}
+
 async function methodView() {
   const meta = await load("meta.json");
   const rep = meta.report;
   const rows = Object.entries(rep.projection_rmse);
   const kept = { decay: "FADE", kalman: "KALMAN", linear: "MIX", gbdt: "BOOST" };
   app.innerHTML = `<div class="grid">
-    <section class="p"><h2>HELP METHOD</h2><div class="help">
-      <p><b>DPM</b> points per 100 possessions a player adds vs. average, going into his next game.</p>
-      <p><b>BOX</b> projected box score → points, weights fit to 3-season RAPM.</p>
-      <p><b>ON/OFF</b> RAPM from play-by-play, every game fading on a 1-year half-life.</p>
-      <p><b>BLEND</b> on/off weight = P/(P+10000) offense, P/(P+6000) defense, P = career possessions.</p>
-      <p><b>PROJ</b> each stat: fading average + Kalman filter; keep whichever wins on a held-out season.</p>
-      <p><b>DATA</b> NBA live play-by-play and box scores, 2019-20 on. Rebuilt nightly 00:00 PT.</p>
-      <p class="dim">Rebuild of DARKO's public write-up. No rookie priors, aging curves or rest/travel adjustments.</p>
+    <section class="p"><h2>Help Method</h2><div class="help">
+      <p><b>AvPM</b> Avyay Plus-Minus: Points Per 100 Possessions A Player Adds Vs. Average, Going Into His Next Game.</p>
+      <p><b>BOX</b> Projected Box Score → Points, Weights Fit To 3-Season RAPM.</p>
+      <p><b>ON/OFF</b> RAPM From Play-By-Play, Every Game Fading On A 1-Year Half-Life.</p>
+      <p><b>BLEND</b> On/Off Weight = P/(P+10000) Offense, P/(P+6000) Defense; P = Career Possessions.</p>
+      <p><b>PROJ</b> Each Stat: Fading Average + Kalman Filter; Keep Whichever Wins On A Held-Out Season.</p>
+      <p><b>DATA</b> NBA Live Play-By-Play And Box Scores, 2019-20 On. Rebuilt Nightly At 00:00 PT.</p>
+      <p><b>FILM</b> Recent ESPN Clips, Indexed Every 30 Minutes. Videos Stream From ESPN.</p>
+      <p class="dim">A Rebuild Of DARKO's Public Write-Up. No Rookie Priors, Aging Curves Or Rest/Travel Adjustments.</p>
     </div></section>
-    <section class="p"><h2>Box DPM fit</h2><table class="t"><tbody>
-      <tr><td class="l">Offense R²</td><td class="big">${fx(rep.box_dpm["box_o weighted R^2"], 2)}</td></tr>
-      <tr><td class="l">Defense R²</td><td class="big">${fx(rep.box_dpm["box_d weighted R^2"], 2)}</td></tr>
-      <tr><td class="l">Player-seasons</td><td>${int(rep.box_dpm["player-seasons"])}</td></tr>
-      <tr><td class="l">On/off ridge α</td><td>${int(rep.onoff_alpha)}</td></tr>
+    <section class="p"><h2>Box AvPM Fit</h2><table class="t"><tbody>
+      <tr><td class="l">Offense R²</td><td class="big">${fx(rep.box_avpm["box_o weighted R^2"], 2)}</td></tr>
+      <tr><td class="l">Defense R²</td><td class="big">${fx(rep.box_avpm["box_d weighted R^2"], 2)}</td></tr>
+      <tr><td class="l">Player-Seasons</td><td>${int(rep.box_avpm["player-seasons"])}</td></tr>
+      <tr><td class="l">On/Off Ridge α</td><td>${int(rep.onoff_alpha)}</td></tr>
     </tbody></table></section>
   </div>
-  <section class="p"><h2>Next-game error (RMSE) <span class="ctl dim">lower is better</span></h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Stat</th><th>Career avg</th><th>Fade</th><th>Kalman</th><th>Final</th><th>Gain</th><th class="l">Kept</th></tr></thead>
+  <section class="p"><h2>Next-Game Error (RMSE) <span class="ctl dim">Lower Is Better</span></h2><div class="scroll"><table class="t">
+    <thead><tr><th class="l">Stat</th><th>Career Avg</th><th>Fade</th><th>Kalman</th><th>Final</th><th>Gain</th><th class="l">Kept</th></tr></thead>
     <tbody>${rows.map(([k, r]) => { const best = r[r.chosen], gain = (1 - best / r["career average"]) * 100; return `<tr><td class="l w">${SHORT[k] || k}</td><td class="dim">${r["career average"].toFixed(4)}</td><td>${r.decay.toFixed(4)}</td><td>${r.kalman.toFixed(4)}</td><td class="big">${best.toFixed(4)}</td><td class="${tone(gain)}">${sg(gain, 1)}%</td><td class="l">${kept[r.chosen] || r.chosen}</td></tr>`; }).join("")}</tbody>
+  </table></div></section>`;
+  resizers = [];
+}
+
+async function apiView() {
+  const idx = await api("").catch(() => null);
+  const base = location.origin;
+  const ex = (path) => `<code>curl -s ${esc(base)}${esc(path)}</code>`;
+  app.innerHTML = `<div class="grid">
+    <section class="p"><h2>API <span class="ctl dim">Read-Only JSON · No Key · CORS Open</span></h2><div class="help">
+      <p><b>FOR AGENTS</b> Everything On This Site Is One GET Away. Start At <a href="/api">/api</a> For The Index, Or Read <a href="/llms.txt">/llms.txt</a>.</p>
+      <p>${ex("/api/players?team=SAS&limit=5")}</p>
+      <p>${ex("/api/players/wembanyama?history=false")}</p>
+      <p>${ex("/api/clips?q=dunk&team=GSW")}</p>
+      <p><b>CLI</b> <code>uv run nba players --team SAS</code> · <code>nba player jokic</code> · <code>nba clips curry --kind Three-Pointers</code> · <code>nba --json …</code></p>
+    </div></section>
+    <section class="p"><h2>Raw Data</h2><table class="t"><tbody>
+      ${["meta.json", "players.json", "teams.json", "rapm.json"].map((f) => `<tr><td class="l"><a class="w" href="data/${f}">/data/${f}</a></td></tr>`).join("")}
+      <tr><td class="l"><span class="w">/data/players/{id}.json</span></td></tr></tbody></table></section>
+  </div>
+  <section class="p"><h2>Endpoints</h2><div class="scroll"><table class="t api">
+    <thead><tr><th class="l">Path</th><th class="l">Returns</th><th class="l">Parameters</th></tr></thead>
+    <tbody>${idx ? idx.endpoints.map((e) => `<tr><td class="l"><a class="w" href="${e.path.includes("{") ? "#/api" : esc(e.path)}">GET ${esc(e.path)}</a></td><td class="l wrap">${esc(e.summary)}</td><td class="l wrap dim">${Object.entries(e.params).map(([k, v]) => `<b class="amb">${esc(k)}</b> ${esc(v)}`).join("<br>")}</td></tr>`).join("") : `<tr><td class="l dim">API Offline</td></tr>`}</tbody>
   </table></div></section>`;
   resizers = [];
 }
 
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["LEADERS", "#/"], ["TEAMS", "#/teams"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"]];
+const COMMANDS = [["LEADERS", "#/"], ["TEAMS", "#/teams"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
 let index = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index) return index;
@@ -354,7 +509,7 @@ async function buildIndex() {
   index = [
     ...COMMANDS.map(([c, href]) => ({ k: "CMD", n: c, href, key: fold(c) })),
     ...Object.entries(TEAM_NAMES).map(([t, name]) => ({ k: "TEAM", n: `${t}  ${name}`, href: `#/teams/${t}`, key: fold(`${t} ${name}`) })),
-    ...[...players].sort((a, b) => b.dpm - a.dpm).map((p) => ({ k: p.team, n: p.name, r: sg(p.dpm), href: `#/player/${p.id}`, key: fold(p.name) })),
+    ...[...players].sort((a, b) => b.avpm - a.avpm).map((p) => ({ k: p.team, n: p.name, r: sg(p.avpm), href: `#/player/${p.id}`, key: fold(p.name) })),
   ];
   return index;
 }
@@ -363,9 +518,11 @@ function paint() {
   sug.innerHTML = picks.map((x, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}"><span class="k">${x.k}</span><span class="n">${esc(x.n)}</span><span>${x.r || ""}</span></li>`).join("");
 }
 cmd.addEventListener("input", async () => {
-  const q = fold(cmd.value.trim());
+  const raw = cmd.value.trim(), q = fold(raw);
   const idx = await buildIndex();
-  picks = q ? idx.filter((x) => x.key.startsWith(q) || x.key.includes(` ${q}`) || (q.length > 2 && x.key.includes(q))).slice(0, 9) : [];
+  const film = q.startsWith("film ") ? raw.slice(5).trim() : "";
+  picks = film ? [] : q ? idx.filter((x) => x.key.startsWith(q) || x.key.includes(` ${q}`) || (q.length > 2 && x.key.includes(q))).slice(0, 8) : [];
+  if (film || q.length > 2) picks.push({ k: "FILM", n: `Search Clips For "${film || raw}"`, href: `#/film?q=${encodeURIComponent(film || raw)}` });
   sel = 0;
   paint();
 });
@@ -379,9 +536,16 @@ cmd.addEventListener("keydown", (e) => {
 sug.addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { e.preventDefault(); go(picks[+li.dataset.i]); } });
 cmd.addEventListener("blur", () => setTimeout(() => { picks = []; paint(); }, 100));
 addEventListener("keydown", (e) => {
+  if (!overlay.hidden) {
+    if (e.key === "Escape") closeClip();
+    if (e.target.closest("input, select, textarea")) return;
+    if (e.key === "n" || e.key === "N") stepClip(1);
+    if (e.key === "p" || e.key === "P") stepClip(-1);
+    return;
+  }
   if (e.target.closest("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
-  const nav = { 1: "#/", 2: "#/teams", 3: "#/rapm", 4: "#/method" }[e.key];
+  const nav = { 1: "#/", 2: "#/teams", 3: "#/rapm", 4: "#/method", 5: "#/film", 6: "#/api" }[e.key];
   if (nav) location.hash = nav;
 });
 
@@ -392,9 +556,12 @@ const routes = [
   [/^#\/teams(?:\/([A-Z]{3}))?$/, teamsView, "teams"],
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],
+  [/^#\/film(?:\?(.*))?$/, filmView, "film"],
+  [/^#\/api$/, apiView, "api"],
 ];
 async function route() {
   hideTip();
+  if (!overlay.hidden) closeClip();
   const hash = location.hash || "#/";
   const [re, view, nav] = routes.find(([r]) => r.test(hash)) || routes[0];
   document.querySelectorAll(".keys a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === nav));
@@ -402,13 +569,15 @@ async function route() {
   try {
     keep = await view(...(hash.match(re) || []).slice(1));
   } catch (err) {
-    app.innerHTML = `<p class="msg">NOT FOUND (${esc(err.message)}). Players inactive for a year have no page. Press / to search.</p>`;
+    app.innerHTML = `<p class="msg">NOT FOUND (${esc(err.message)}). Players Inactive For A Year Have No Page. Press / To Search.</p>`;
   }
   if (keep !== "keep-scroll") scrollTo(0, 0);
 }
 load("meta.json").then((m) => {
   document.getElementById("thru").textContent = `Thru ${day(m.through)}`;
-  document.getElementById("status").innerHTML = `<span>${int(m.games)} games</span><span>${int(m.players)} players</span><span>thru ${m.through}</span><span>built ${m.built.slice(0, 16).replace("T", " ")} UTC</span><span>src NBA live CDN</span><span>next 00:00 PT</span>`;
+  const status = document.getElementById("status");
+  status.innerHTML = `<span>${int(m.games)} Games</span><span>${int(m.players)} Players</span><span id="sclips"></span><span>Thru ${m.through}</span><span>Built ${m.built.slice(0, 16).replace("T", " ")} UTC</span><span>Src NBA Live CDN + ESPN</span><span>Next 00:00 PT</span><span><a href="#/api">API</a></span>`;
+  api("/clips/summary").then((c) => { document.getElementById("sclips").textContent = `${int(c.total)} Clips`; }).catch(() => {});
 }).catch(() => {});
 addEventListener("hashchange", route);
 route();

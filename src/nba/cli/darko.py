@@ -57,16 +57,16 @@ def main(argv: list[str] | None = None) -> int:
 
     regulars = ratings[ratings["games_this_season"] >= args.min_games]
     view = regulars.head(args.top)[
-        ["name", "team", "dpm", "o_dpm", "d_dpm", "w_o", "w_d"]
+        ["name", "team", "avpm", "o_avpm", "d_avpm", "w_o", "w_d"]
     ].reset_index(drop=True)
     view.index += 1
-    print(f"\nDPM as of {day} (players with {args.min_games}+ games this season)\n")
+    print(f"\nAvPM As Of {day} (Players With {args.min_games}+ Games This Season)\n")
     print(
         view.to_string(
             formatters={
-                "dpm": "{:+.2f}".format,
-                "o_dpm": "{:+.2f}".format,
-                "d_dpm": "{:+.2f}".format,
+                "avpm": "{:+.2f}".format,
+                "o_avpm": "{:+.2f}".format,
+                "d_avpm": "{:+.2f}".format,
                 "w_o": "{:.0%}".format,
                 "w_d": "{:.0%}".format,
             }
@@ -84,13 +84,13 @@ def _print_report(report: dict) -> None:
     table["vs career avg"] = (1 - best / table["career average"]).map("{:+.1%}".format)
     print("\nNext-game RMSE on the held-out season (lower is better)\n")
     print(table.to_string(float_format=lambda v: f"{v:.4f}"))
-    print(f"\nBox DPM fit: {report['box_dpm']}")
+    print(f"\nBox AvPM fit: {report['box_avpm']}")
     print(f"On/off RAPM ridge penalty: {report['onoff_alpha']:g}")
 
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="darko", description="DARKO-style daily player projections and DPM."
+        prog="darko", description="DARKO-style daily player projections and AvPM."
     )
     p.add_argument("command", nargs="?", choices=["update", "fit", "publish"], default="update")
     p.add_argument(

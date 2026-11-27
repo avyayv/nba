@@ -3,14 +3,14 @@
 ``fit`` (occasionally: offseason, or every few weeks)
   * tunes each stat's decay and Kalman filters and trains its blending GBDT,
     holding out one season to report how much each piece helps;
-  * fits Box DPM against RAPM;
+  * fits Box AvPM against RAPM;
   * picks the ridge penalty for the fading on/off RAPM.
   It saves everything under ``models/darko/``.
 
 ``update`` (nightly)
   * pulls any newly finished games from the NBA;
   * projects every box-score stat for every player as of today;
-  * turns the projections into Box DPM, recomputes on/off RAPM, blends them into DPM;
+  * turns the projections into Box AvPM, recomputes on/off RAPM, blends them into AvPM;
   * writes ``output/darko/latest.csv`` and a dated copy in ``output/darko/history/``.
 """
 
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nba.algorithms.dpm import ONOFF_HALF_LIFE_DAYS, BoxModel, fading_weights, fit_box_model
+from nba.algorithms.avpm import ONOFF_HALF_LIFE_DAYS, BoxModel, fading_weights, fit_box_model
 from nba.algorithms.filters import (
     EPOCH,
     Panel,
@@ -53,7 +53,7 @@ from nba.pipeline.history import compute_history
 
 log = logging.getLogger(__name__)
 
-BOX_TARGET_MIN_POSS = 300  # player-seasons with fewer possessions don't train Box DPM
+BOX_TARGET_MIN_POSS = 300  # player-seasons with fewer possessions don't train Box AvPM
 ACTIVE_DAYS = 365  # players listed by `update`: played within this many days
 
 
@@ -150,7 +150,7 @@ def fit(
         report[stat.name] = {**scores, "chosen": best}
         blenders[stat.name] = Blender.train(best, grid, data, panel.day >= burn_in)
 
-    box_model, box_report = _fit_box_dpm(history)
+    box_model, box_report = _fit_box_avpm(history)
     onoff_alpha = _fit_onoff_alpha(history)
 
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ def fit(
         pickle.dump(blenders, f)
     full_report = {
         "projection_rmse": _rmse(report),
-        "box_dpm": box_report,
+        "box_avpm": box_report,
         "onoff_alpha": onoff_alpha,
     }
     (model_dir / "report.json").write_text(json.dumps(full_report, indent=2))
@@ -220,8 +220,8 @@ def league_averages(box: pd.DataFrame) -> dict[str, float]:
     }
 
 
-def _fit_box_dpm(history: History) -> tuple[BoxModel, dict]:
-    """Box DPM's target for each player-season is RAPM over that season and its
+def _fit_box_avpm(history: History) -> tuple[BoxModel, dict]:
+    """Box AvPM's target for each player-season is RAPM over that season and its
     neighbours, which is steadier than one season alone."""
     table = history.stints.table
     seasons = sorted(table["season"].unique())
@@ -282,7 +282,7 @@ def update(
 ) -> tuple[pd.DataFrame, pd.DataFrame, History]:
     """Score every player as of ``as_of`` (default: today).
 
-    Returns (current ratings, per-game DPM history, the loaded data)."""
+    Returns (current ratings, per-game AvPM history, the loaded data)."""
     spec, blenders = load_model(model_dir)
     history = load_history(client, spec["since"])
     as_of = as_of or pd.Timestamp.today().normalize()
@@ -304,9 +304,9 @@ def update(
         }
     )
     columns = [
-        "dpm",
-        "o_dpm",
-        "d_dpm",
+        "avpm",
+        "o_avpm",
+        "d_avpm",
         "box_o",
         "box_d",
         "onoff_o",
@@ -320,6 +320,6 @@ def update(
     for stat in STATS:
         out[f"proj_{stat.name}"] = now[stat.name] * stat.scale
     active = pd.to_datetime(out["last_game"]) >= as_of - pd.Timedelta(days=ACTIVE_DAYS)
-    out = out[active].sort_values("dpm", ascending=False)
+    out = out[active].sort_values("avpm", ascending=False)
     out.insert(0, "as_of", as_of.date().isoformat())
     return out, cells, history

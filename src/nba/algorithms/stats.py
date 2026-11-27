@@ -27,22 +27,22 @@ class Stat:
 
 
 STATS: tuple[Stat, ...] = (
-    Stat("minutes", "Minutes per game", "minutes", "game"),
+    Stat("minutes", "Minutes Per Game", "minutes", "game"),
     Stat("pts", "Points", "pts", "poss", 100),
-    Stat("fg2a", "2-point attempts", "fg2a", "poss", 100),
-    Stat("fg3a", "3-point attempts", "fg3a", "poss", 100),
-    Stat("fta", "Free-throw attempts", "fta", "poss", 100),
+    Stat("fg2a", "2-Point Attempts", "fg2a", "poss", 100),
+    Stat("fg3a", "3-Point Attempts", "fg3a", "poss", 100),
+    Stat("fta", "Free-Throw Attempts", "fta", "poss", 100),
     Stat("ast", "Assists", "ast", "poss", 100),
     Stat("tov", "Turnovers", "tov", "poss", 100),
-    Stat("oreb", "Offensive rebounds", "oreb", "poss", 100),
-    Stat("dreb", "Defensive rebounds", "dreb", "poss", 100),
+    Stat("oreb", "Offensive Rebounds", "oreb", "poss", 100),
+    Stat("dreb", "Defensive Rebounds", "dreb", "poss", 100),
     Stat("stl", "Steals", "stl", "poss", 100),
     Stat("blk", "Blocks", "blk", "poss", 100),
-    Stat("pf", "Personal fouls", "pf", "poss", 100),
-    Stat("pfd", "Fouls drawn", "pfd", "poss", 100),
-    Stat("fg2_pct", "2-point %", "fg2m", "fg2a"),
-    Stat("fg3_pct", "3-point %", "fg3m", "fg3a"),
-    Stat("ft_pct", "Free-throw %", "ftm", "fta"),
+    Stat("pf", "Personal Fouls", "pf", "poss", 100),
+    Stat("pfd", "Fouls Drawn", "pfd", "poss", 100),
+    Stat("fg2_pct", "2-Point %", "fg2m", "fg2a"),
+    Stat("fg3_pct", "3-Point %", "fg3m", "fg3a"),
+    Stat("ft_pct", "Free-Throw %", "ftm", "fta"),
 )
 STAT_BY_NAME = {s.name: s for s in STATS}
 

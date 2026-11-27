@@ -1,10 +1,11 @@
 """Write the static site: the front end in ``site/`` plus JSON data for it.
 
 data/meta.json         when it was built, coverage, model accuracy
-data/players.json      the leaderboard: every active player's current DPM and pieces
-data/players/{id}.json one player's DPM history, projections and recent games
-data/teams.json        team ratings from roster DPM and projected minutes
+data/players.json      the leaderboard: every active player's current AvPM and pieces
+data/players/{id}.json one player's AvPM history, projections and recent games
+data/teams.json        team ratings from roster AvPM and projected minutes
 data/rapm.json         season RAPM leaderboards
+llms.txt               how agents can use the API and CLI
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import pandas as pd
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
+from nba.api.server import llms_txt
 from nba.data.seasons import format_season
 
 STATIC_DIR = Path(__file__).resolve().parents[3] / "site"
@@ -79,15 +81,15 @@ def build_site(
     for pid, row in current.iterrows():
         series = by_player[pid]
         before = series[series["date"] <= month_ago]
-        delta = float(row["dpm"] - before["dpm"].iloc[-1]) if len(before) else None
+        delta = float(row["avpm"] - before["avpm"].iloc[-1]) if len(before) else None
         players.append(
             {
                 "id": int(pid),
                 "name": row["name"],
                 "team": row["team"],
-                "dpm": _r(row["dpm"]),
-                "o": _r(row["o_dpm"]),
-                "d": _r(row["d_dpm"]),
+                "avpm": _r(row["avpm"]),
+                "o": _r(row["o_avpm"]),
+                "d": _r(row["d_avpm"]),
                 "box": _r(row["box_o"] + row["box_d"]),
                 "onoff": _r(row["onoff_o"] + row["onoff_d"]),
                 "wo": _r(row["w_o"], 3),
@@ -96,14 +98,14 @@ def build_site(
                 "gp": int(row["games_this_season"]),
                 "last": row["last_game"],
                 "d30": None if delta is None else _r(delta),
-                "spark": [_r(v) for v in series["dpm"].tail(SPARK_GAMES)],
+                "spark": [_r(v) for v in series["avpm"].tail(SPARK_GAMES)],
             }
         )
         _write(
             data / "players" / f"{int(pid)}.json",
             _player_page(pid, row, series, box_by_player[pid], percentiles, league),
         )
-    players.sort(key=lambda p: -p["dpm"])
+    players.sort(key=lambda p: -p["avpm"])
     _write(data / "players.json", players)
 
     _write(data / "teams.json", _teams(current))
@@ -125,6 +127,7 @@ def build_site(
             "report": report,
         },
     )
+    (tmp / "llms.txt").write_text(llms_txt())
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -136,15 +139,15 @@ def _player_page(
 ) -> dict:
     played = series[~series["is_today"]]
     log = box.sort_values("game_date").tail(GAME_LOG)
-    after = played.set_index("game_id")["dpm"]
+    after = played.set_index("game_id")["avpm"]
     return {
         "id": int(pid),
         "name": row["name"],
         "team": row["team"],
         "now": {
-            "dpm": _r(row["dpm"]),
-            "o": _r(row["o_dpm"]),
-            "d": _r(row["d_dpm"]),
+            "avpm": _r(row["avpm"]),
+            "o": _r(row["o_avpm"]),
+            "d": _r(row["d_avpm"]),
             "box_o": _r(row["box_o"]),
             "box_d": _r(row["box_d"]),
             "onoff_o": _r(row["onoff_o"]),
@@ -158,9 +161,9 @@ def _player_page(
             "date": [str(d.date()) for d in series["date"]],
             "season": [int(s) for s in series["season"]],
             "team": list(series["team"]),
-            "dpm": [_r(v) for v in series["dpm"]],
-            "o": [_r(v) for v in series["o_dpm"]],
-            "d": [_r(v) for v in series["d_dpm"]],
+            "avpm": [_r(v) for v in series["avpm"]],
+            "o": [_r(v) for v in series["o_avpm"]],
+            "d": [_r(v) for v in series["d_avpm"]],
             "box": [_r(a + b) for a, b in zip(series["box_o"], series["box_d"], strict=True)],
             "onoff": [_r(a + b) for a, b in zip(series["onoff_o"], series["onoff_d"], strict=True)],
         },
@@ -182,7 +185,7 @@ def _player_page(
                 "home": bool(g.home),
                 "min": _r(g.minutes, 1),
                 **{c: int(getattr(g, c)) for c in BOX_LOG_COLS},
-                "dpm": _r(after.get(g.game_id)) if g.game_id in after.index else None,
+                "avpm": _r(after.get(g.game_id)) if g.game_id in after.index else None,
             }
             for g in log.itertuples()
         ][::-1],
@@ -196,8 +199,8 @@ def _teams(current: pd.DataFrame) -> list[dict]:
         group = group.sort_values("proj_minutes", ascending=False)
         minutes = group["proj_minutes"].clip(lower=0)
         share = minutes * (TEAM_MINUTES / minutes.sum())
-        o = float((group["o_dpm"] * share / 48).sum())
-        d = float((group["d_dpm"] * share / 48).sum())
+        o = float((group["o_avpm"] * share / 48).sum())
+        d = float((group["d_avpm"] * share / 48).sum())
         teams.append(
             {
                 "team": team,
@@ -210,8 +213,8 @@ def _teams(current: pd.DataFrame) -> list[dict]:
                         "id": int(pid),
                         "name": r["name"],
                         "min": _r(m, 1),
-                        "dpm": _r(r["dpm"]),
-                        "impact": _r(r["dpm"] * m / 48),
+                        "avpm": _r(r["avpm"]),
+                        "impact": _r(r["avpm"] * m / 48),
                     }
                     for (pid, r), m in zip(group.iterrows(), share, strict=True)
                 ],

@@ -1,12 +1,12 @@
-"""DPM for every player going into every game he played, plus today.
+"""AvPM for every player going into every game he played, plus today.
 
-* Box DPM comes from the stat projections each player carried into each game: one
+* Box AvPM comes from the stat projections each player carried into each game: one
   pass of the filters gives every pre-game projection at once.
-* On/off DPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
+* On/off AvPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
   per date, cached on disk, so the nightly run only adds yesterday's.
 * Both are blended with the career possessions the player had *before* that game.
 
-The model (tuned decay rates, blenders, Box DPM weights) is the current one applied to
+The model (tuned decay rates, blenders, Box AvPM weights) is the current one applied to
 the past, so older values are what today's model would have said then, not what an
 earlier version of it did say.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nba.algorithms.dpm import BoxModel, blend_dpm, fading_weights
+from nba.algorithms.avpm import BoxModel, blend_avpm, fading_weights
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
 from nba.algorithms.rapm import fit_rapm
@@ -73,7 +73,7 @@ def compute_history(
     for col in ("season", "team"):
         cells[col] = cells.groupby("player_id")[col].ffill()
 
-    # Box DPM, centred so a minutes-weighted average player is 0 in each season.
+    # Box AvPM, centred so a minutes-weighted average player is 0 in each season.
     cells["season"] = pd.to_numeric(cells["season"])
     cells[["box_o", "box_d"]] = BoxModel.from_dict(spec["box"]).predict(
         cells[[s.name for s in STATS]]
@@ -99,7 +99,7 @@ def compute_history(
         allow_exact_matches=False,  # going into a game: only games before that date
     )
     cells = cells.set_index("player_id", append=True)
-    blended = blend_dpm(
+    blended = blend_avpm(
         cells[["box_o", "box_d"]],
         cells[["onoff_o", "onoff_d"]],
         cells[["poss_off", "poss_def"]],

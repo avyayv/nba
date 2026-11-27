@@ -1,0 +1,289 @@
+"""Every read the site offers, as plain functions returning JSON-ready dicts.
+
+The HTTP API (``server.py``) and therefore the ``nba`` CLI are thin wrappers over this
+module. Ratings come from the JSON the nightly publish writes (``<site>/data``); clips
+come from the Film Room index (``nba.data.clips``).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from nba.data.clips import ClipCatalog, fold
+
+TEAM_NAMES = {
+    "ATL": "Atlanta Hawks", "BOS": "Boston Celtics", "BKN": "Brooklyn Nets",
+    "CHA": "Charlotte Hornets", "CHI": "Chicago Bulls", "CLE": "Cleveland Cavaliers",
+    "DAL": "Dallas Mavericks", "DEN": "Denver Nuggets", "DET": "Detroit Pistons",
+    "GSW": "Golden State Warriors", "HOU": "Houston Rockets", "IND": "Indiana Pacers",
+    "LAC": "LA Clippers", "LAL": "Los Angeles Lakers", "MEM": "Memphis Grizzlies",
+    "MIA": "Miami Heat", "MIL": "Milwaukee Bucks", "MIN": "Minnesota Timberwolves",
+    "NOP": "New Orleans Pelicans", "NYK": "New York Knicks", "OKC": "Oklahoma City Thunder",
+    "ORL": "Orlando Magic", "PHI": "Philadelphia 76ers", "PHX": "Phoenix Suns",
+    "POR": "Portland Trail Blazers", "SAC": "Sacramento Kings", "SAS": "San Antonio Spurs",
+    "TOR": "Toronto Raptors", "UTA": "Utah Jazz", "WAS": "Washington Wizards",
+}  # fmt: skip
+ROTATION_GAMES, ROTATION_MINUTES = 5, 15  # the site's "rotation player" cut
+PLAYER_SORTS = ("avpm", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team")
+RAPM_SORTS = ("rapm", "o", "d", "poss", "name", "team")
+MAX_ROWS = 1000
+
+
+class NotFound(LookupError):
+    """The thing asked for doesn't exist. ``matches`` lists close candidates."""
+
+    def __init__(self, message: str, matches: list | None = None):
+        super().__init__(message)
+        self.matches = matches or []
+
+
+@dataclass
+class Store:
+    """Reads the published site data, re-reading a file only when it changes."""
+
+    site_dir: Path
+    clips: ClipCatalog
+    _cache: dict = field(default_factory=dict)
+
+    def load(self, name: str):
+        path = Path(self.site_dir) / "data" / name
+        try:
+            mtime = path.stat().st_mtime
+        except FileNotFoundError:
+            raise NotFound(f"{name} has not been published yet") from None
+        hit = self._cache.get(name)
+        if hit and hit[0] == mtime:
+            return hit[1]
+        value = json.loads(path.read_text())
+        self._cache[name] = (mtime, value)
+        return value
+
+
+def _page(rows: list, limit: int, offset: int) -> dict:
+    limit = max(1, min(MAX_ROWS, int(limit)))
+    offset = max(0, int(offset))
+    return {"total": len(rows), "offset": offset, "rows": rows[offset : offset + limit]}
+
+
+def _sort(rows: list, key: str, order: str, allowed: tuple) -> list:
+    if key not in allowed:
+        raise ValueError(f"sort must be one of {', '.join(allowed)}")
+    if order not in ("asc", "desc"):
+        raise ValueError("order must be asc or desc")
+    present = [r for r in rows if r.get(key) is not None]
+    missing = [r for r in rows if r.get(key) is None]
+    present.sort(key=lambda r: r[key] if key not in ("name", "team") else fold(r[key]))
+    if order == "desc":
+        present.reverse()
+    return present + missing
+
+
+def _rotation(p: dict) -> bool:
+    return p["gp"] >= ROTATION_GAMES and p["min"] >= ROTATION_MINUTES
+
+
+def _ranks(players: list) -> dict[int, int]:
+    pool = sorted((p for p in players if _rotation(p)), key=lambda p: -p["avpm"])
+    return {p["id"]: i + 1 for i, p in enumerate(pool)}
+
+
+# ------------------------------------------------------------------ ratings
+
+
+def meta(s: Store) -> dict:
+    m = s.load("meta.json")
+    return {
+        k: m[k]
+        for k in ("built", "as_of", "through", "season", "games", "players", "league", "stats")
+    }
+
+
+def method(s: Store) -> dict:
+    return {
+        "avpm": "Avyay Plus-Minus: points per 100 possessions a player adds vs. an average "
+        "player, going into his next game. Offense + defense.",
+        "box": "Box AvPM: the projected box score turned into points with weights fit to "
+        "three-season RAPM.",
+        "onoff": "On/Off AvPM: RAPM from play-by-play, each stint weighted 0.5^(days ago / 365).",
+        "blend": "On/off weight = P/(P+10000) on offense and P/(P+6000) on defense, "
+        "P = career possessions on that side.",
+        "projections": "Each of 16 box-score rates: an exponential-decay average and a Kalman "
+        "filter, tuned on next-game error and blended by whichever wins on a held-out season.",
+        "data": "NBA live play-by-play and box scores from 2019-20. Rebuilt nightly at 00:00 PT.",
+        "report": s.load("meta.json").get("report", {}),
+    }
+
+
+def players(
+    s: Store,
+    q: str = "",
+    team: str = "",
+    scope: str = "rotation",
+    sort: str = "avpm",
+    order: str = "desc",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """The leaderboard. ``scope`` is rotation (5+ games, 15+ projected minutes) or all."""
+    if scope not in ("rotation", "all"):
+        raise ValueError("scope must be rotation or all")
+    everyone = s.load("players.json")
+    rank = _ranks(everyone)
+    rows = [
+        {"rank": rank.get(p["id"]), **{k: v for k, v in p.items() if k != "spark"}}
+        for p in everyone
+        if (scope == "all" or p["id"] in rank)
+        and (not team or p["team"] == team.upper())
+        and (not q or fold(q) in fold(p["name"]))
+    ]
+    return _page(_sort(rows, sort, order, PLAYER_SORTS), limit, offset)
+
+
+def resolve_player(s: Store, key: str) -> int:
+    """A player id from an id or (part of) a name."""
+    if str(key).isdigit():
+        return int(key)
+    want = fold(str(key).replace("-", " ").strip())
+    everyone = s.load("players.json")
+    exact = [p for p in everyone if fold(p["name"]) == want]
+    hits = exact or [p for p in everyone if want in fold(p["name"])]
+    if len(hits) == 1:
+        return hits[0]["id"]
+    matches = [{"id": p["id"], "name": p["name"], "team": p["team"]} for p in hits[:10]]
+    raise NotFound(f"no single player matches {key!r}", matches)
+
+
+def player(s: Store, key: str, history: bool = True, games: int = 25) -> dict:
+    pid = resolve_player(s, key)
+    try:
+        p = s.load(f"players/{pid}.json")
+    except NotFound:
+        raise NotFound(
+            f"no player {pid}; only players active in the last year have pages"
+        ) from None
+    row = next((x for x in s.load("players.json") if x["id"] == pid), {})
+    out = {
+        **{k: p[k] for k in ("id", "name", "team")},
+        "rank": _ranks(s.load("players.json")).get(pid),
+        "now": p["now"],
+        "d30": row.get("d30"),
+        "last": row.get("last"),
+        "projections": p["proj"],
+        "games": p["games"][: max(0, int(games))],
+    }
+    if history:
+        out["history"] = p["series"]
+    return out
+
+
+def movers(s: Store, limit: int = 10) -> dict:
+    """Biggest 30-day AvPM changes among rotation players."""
+    everyone = s.load("players.json")
+    rank = _ranks(everyone)
+    pool = [p for p in everyone if p["id"] in rank and p.get("d30") is not None]
+    pool.sort(key=lambda p: -p["d30"])
+    pick = lambda xs: [{k: p[k] for k in ("id", "name", "team", "avpm", "d30")} for p in xs]  # noqa: E731
+    n = max(1, min(50, int(limit)))
+    return {"up": pick(pool[:n]), "down": pick(pool[::-1][:n])}
+
+
+def distribution(s: Store) -> dict:
+    """Rotation players per whole point of AvPM (≤−5 and ≥+9 are open-ended)."""
+    everyone = s.load("players.json")
+    rank = _ranks(everyone)
+    bins: dict[int, int] = {b: 0 for b in range(-5, 10)}
+    for p in everyone:
+        if p["id"] in rank:
+            bins[max(-5, min(9, int(p["avpm"] // 1)))] += 1
+    return {"players": len(rank), "bins": [{"from": b, "count": c} for b, c in bins.items()]}
+
+
+def teams(s: Store) -> dict:
+    rows = [
+        {"rank": i + 1, "team": t["team"], "name": TEAM_NAMES.get(t["team"], t["team"]),
+         **{k: t[k] for k in ("net", "o", "d", "wins")}}
+        for i, t in enumerate(s.load("teams.json"))
+    ]  # fmt: skip
+    return {"rows": rows}
+
+
+def team(s: Store, abbr: str) -> dict:
+    abbr = abbr.upper()
+    all_teams = s.load("teams.json")
+    for i, t in enumerate(all_teams):
+        if t["team"] == abbr:
+            return {"rank": i + 1, "name": TEAM_NAMES.get(abbr, abbr), **t}
+    raise NotFound(f"no team {abbr!r}", sorted(t["team"] for t in all_teams))
+
+
+def rapm(
+    s: Store,
+    season: str = "",
+    q: str = "",
+    sort: str = "rapm",
+    order: str = "desc",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """Single-season RAPM (300+ possessions)."""
+    data = s.load("rapm.json")
+    season = season or next(iter(data))
+    if season not in data:
+        raise NotFound(f"no RAPM for {season!r}", list(data))
+    ranked = sorted(data[season]["rows"], key=lambda r: -r["rapm"])
+    rows = [
+        {"rank": i + 1, **r} for i, r in enumerate(ranked) if not q or fold(q) in fold(r["name"])
+    ]
+    page = _page(_sort(rows, sort, order, RAPM_SORTS), limit, offset)
+    return {"season": season, "seasons": list(data), "alpha": data[season]["alpha"], **page}
+
+
+# ------------------------------------------------------------------ film room
+
+
+def clips(s: Store, **params) -> dict:
+    return s.clips.search(**params)
+
+
+def clip(s: Store, clip_id: str) -> dict:
+    found = s.clips.get(clip_id)
+    if not found:
+        raise NotFound(f"no clip {clip_id!r}")
+    return found
+
+
+def player_clips(s: Store, key: str, limit: int = 12, offset: int = 0) -> dict:
+    pid = resolve_player(s, key)
+    name = next((p["name"] for p in s.load("players.json") if p["id"] == pid), None)
+    if not name:
+        raise NotFound(f"no player {pid}")
+    return {"player": name, **s.clips.search(player=name, limit=limit, offset=offset)}
+
+
+def team_clips(s: Store, abbr: str, limit: int = 12, offset: int = 0) -> dict:
+    return s.clips.search(team=abbr.upper(), limit=limit, offset=offset)
+
+
+# ------------------------------------------------------------------ everything
+
+
+def search(s: Store, q: str, limit: int = 8) -> dict:
+    """Players, teams and clips matching ``q`` at once."""
+    want = fold(q.strip())
+    if not want:
+        raise ValueError("q is required")
+    n = max(1, min(50, int(limit)))
+    everyone = sorted(s.load("players.json"), key=lambda p: -p["avpm"])
+    hits = [p for p in everyone if want in fold(p["name"])][:n]
+    team_hits = [
+        {"team": a, "name": name}
+        for a, name in TEAM_NAMES.items()
+        if want == fold(a) or want in fold(name)
+    ][:n]
+    return {
+        "players": [{k: p[k] for k in ("id", "name", "team", "avpm")} for p in hits],
+        "teams": team_hits,
+        "clips": s.clips.search(q=q, limit=n)["clips"],
+    }
