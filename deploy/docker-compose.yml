@@ -34,9 +34,8 @@ services:
     mem_limit: 512m
 
   worker:
-    image: apm-avyayv-com-app
-    build:
-      context: ./app
+    image: apm-avyayv-com-app  # built by the api service
+    pull_policy: never
     container_name: apm-avyayv-com-worker
     restart: unless-stopped
     environment:
