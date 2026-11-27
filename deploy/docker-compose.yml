@@ -1,0 +1,36 @@
+# apm.avyayv.com: nginx serves the site; the worker rebuilds it every night.
+services:
+  web:
+    image: nginx:1.27-alpine
+    container_name: apm-avyayv-com
+    restart: unless-stopped
+    volumes:
+      - ./site:/site:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - traefik-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.apm-http.rule=Host(`apm.avyayv.com`)"
+      - "traefik.http.routers.apm-http.entrypoints=web"
+      - "traefik.http.routers.apm.rule=Host(`apm.avyayv.com`)"
+      - "traefik.http.routers.apm.entrypoints=websecure"
+      - "traefik.http.routers.apm.tls.certresolver=letsencrypt"
+      - "traefik.http.services.apm.loadbalancer.server.port=80"
+
+  worker:
+    build:
+      context: ./app
+    container_name: apm-avyayv-com-worker
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+      SITE_DIR: /site/current
+    volumes:
+      - ./data:/data
+      - ./site:/site
+    network_mode: bridge
+
+networks:
+  traefik-network:
+    external: true

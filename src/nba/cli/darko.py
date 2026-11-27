@@ -1,0 +1,122 @@
+"""``darko fit`` trains the model; ``darko update`` (or plain ``darko``) scores today;
+``darko publish`` scores today and rebuilds the website.
+
+Nightly use is just ``uv run darko``: it downloads last night's games, re-projects
+every player and writes output/darko/latest.csv plus a dated copy.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from nba.data.client import NBAClient
+from nba.data.seasons import FIRST_SEASON, format_season, parse_season
+from nba.pipeline.darko import fit, update
+from nba.web.build import build_site
+
+log = logging.getLogger("darko")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    client = NBAClient(Path(args.cache_dir), requests_per_second=args.rate, offline=args.offline)
+    model_dir = Path(args.model_dir)
+
+    if args.command == "fit":
+        since = parse_season(args.since) if args.since else FIRST_SEASON
+        validation = parse_season(args.validate_on) if args.validate_on else None
+        report = fit(client, model_dir, since, validation)
+        _print_report(report)
+        return 0
+
+    if not (model_dir / "model.json").exists():
+        log.error("no trained model in %s; run `darko fit` first", model_dir)
+        return 1
+    as_of = pd.Timestamp(args.as_of) if args.as_of else None
+    ratings, cells, history = update(client, model_dir, as_of)
+
+    out_dir = Path(args.out_dir)
+    (out_dir / "history").mkdir(parents=True, exist_ok=True)
+    day = ratings["as_of"].iloc[0]
+    rounded = ratings.round(3)
+    rounded.to_csv(out_dir / "latest.csv")
+    rounded.to_csv(out_dir / "history" / f"{day}.csv")
+    log.info("wrote %d players to %s and history/%s.csv", len(ratings), out_dir / "latest.csv", day)
+
+    if args.command == "publish":
+        report = json.loads((model_dir / "report.json").read_text())
+        build_site(Path(args.site_dir), ratings, cells, history, report)
+        log.info("built the site in %s", args.site_dir)
+
+    regulars = ratings[ratings["games_this_season"] >= args.min_games]
+    view = regulars.head(args.top)[
+        ["name", "team", "dpm", "o_dpm", "d_dpm", "w_o", "w_d"]
+    ].reset_index(drop=True)
+    view.index += 1
+    print(f"\nDPM as of {day} (players with {args.min_games}+ games this season)\n")
+    print(
+        view.to_string(
+            formatters={
+                "dpm": "{:+.2f}".format,
+                "o_dpm": "{:+.2f}".format,
+                "d_dpm": "{:+.2f}".format,
+                "w_o": "{:.0%}".format,
+                "w_d": "{:.0%}".format,
+            }
+        )
+    )
+    return 0
+
+
+def _print_report(report: dict) -> None:
+    table = pd.DataFrame(report["projection_rmse"]).T
+    chosen = table.pop("chosen")
+    table = table.astype(float)
+    best = pd.Series([table.loc[s, m] for s, m in chosen.items()], index=table.index)
+    table["chosen"] = chosen
+    table["vs career avg"] = (1 - best / table["career average"]).map("{:+.1%}".format)
+    print("\nNext-game RMSE on the held-out season (lower is better)\n")
+    print(table.to_string(float_format=lambda v: f"{v:.4f}"))
+    print(f"\nBox DPM fit: {report['box_dpm']}")
+    print(f"On/off RAPM ridge penalty: {report['onoff_alpha']:g}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="darko", description="DARKO-style daily player projections and DPM."
+    )
+    p.add_argument("command", nargs="?", choices=["update", "fit", "publish"], default="update")
+    p.add_argument(
+        "--since",
+        help=f"fit: first season of data (default: {format_season(FIRST_SEASON)}, the earliest)",
+    )
+    p.add_argument(
+        "--validate-on", help="fit: season held out for the report (default: last finished)"
+    )
+    p.add_argument(
+        "--as-of", help="score after the games on this date, YYYY-MM-DD (default: today)"
+    )
+    p.add_argument("--top", type=int, default=30, help="rows to print (default: 30)")
+    p.add_argument(
+        "--min-games", type=int, default=5, help="games this season to be printed (default: 5)"
+    )
+    p.add_argument("--model-dir", default="models/darko", help="(default: models/darko)")
+    p.add_argument("--out-dir", default="output/darko", help="(default: output/darko)")
+    p.add_argument("--site-dir", default="output/site", help="publish: where to write the website")
+    p.add_argument("--cache-dir", default="data/nba", help="(default: data/nba)")
+    p.add_argument("--rate", type=float, default=2.0, help="max requests per second (default: 2)")
+    p.add_argument(
+        "--offline", action="store_true", help="use only cached games; don't contact the NBA"
+    )
+    return p
+
+
+if __name__ == "__main__":
+    sys.exit(main())
