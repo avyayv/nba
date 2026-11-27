@@ -52,7 +52,12 @@ BOX_LOG_COLS = [
 
 
 def build_site(
-    out_dir: Path, current: pd.DataFrame, cells: pd.DataFrame, history, report: dict
+    out_dir: Path,
+    current: pd.DataFrame,
+    cells: pd.DataFrame,
+    history,
+    report: dict,
+    model_fitted: str | None = None,
 ) -> None:
     tmp = out_dir.with_name(out_dir.name + ".building")
     if tmp.exists():
@@ -125,6 +130,7 @@ def build_site(
                 for s in STATS
             ],
             "report": report,
+            "model_fitted": model_fitted,
         },
     )
     (tmp / "llms.txt").write_text(llms_txt())

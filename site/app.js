@@ -459,6 +459,7 @@ async function methodView() {
       <p><b>BLEND</b> On/Off Weight = P/(P+10000) Offense, P/(P+6000) Defense; P = Career Possessions.</p>
       <p><b>PROJ</b> Each Stat: Fading Average + Kalman Filter; Keep Whichever Wins On A Held-Out Season.</p>
       <p><b>DATA</b> NBA Live Play-By-Play And Box Scores, 2019-20 On. Rebuilt Nightly At 00:00 PT.</p>
+      <p><b>REFIT</b> Once A Year, On Oct 1. Past Ratings Hold Still All Season.</p>
       <p><b>FILM</b> Recent ESPN Clips, Indexed Every 30 Minutes. Videos Stream From ESPN.</p>
       <p class="dim">A Rebuild Of DARKO's Public Write-Up. No Rookie Priors, Aging Curves Or Rest/Travel Adjustments.</p>
     </div></section>
@@ -467,6 +468,8 @@ async function methodView() {
       <tr><td class="l">Defense R²</td><td class="big">${fx(rep.box_avpm["box_d weighted R^2"], 2)}</td></tr>
       <tr><td class="l">Player-Seasons</td><td>${int(rep.box_avpm["player-seasons"])}</td></tr>
       <tr><td class="l">On/Off Ridge α</td><td>${int(rep.onoff_alpha)}</td></tr>
+      <tr><td class="l">Model Fitted</td><td>${meta.model_fitted ? day(meta.model_fitted, { month: "short", day: "numeric", year: "numeric" }) : "–"}</td></tr>
+      <tr><td class="l">Next Refit</td><td>OCT 1</td></tr>
     </tbody></table></section>
   </div>
   <section class="p"><h2>Next-Game Error (RMSE) <span class="ctl dim">Lower Is Better</span></h2><div class="scroll"><table class="t">

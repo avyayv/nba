@@ -162,6 +162,7 @@ def fit(
                 "onoff": {"alpha": onoff_alpha, "half_life_days": ONOFF_HALF_LIFE_DAYS},
                 "validation_season": format_season(validation_season),
                 "since": since,
+                "fitted": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"),
             },
             indent=2,
         )
@@ -268,6 +269,18 @@ def _fit_onoff_alpha(history: History) -> float:
 
 
 # ------------------------------------------------------------------------- update
+
+
+def fitted_on(model_dir: Path) -> str | None:
+    """When the saved model was fit (ISO date), or None if there is none. Models saved
+    before the date was recorded fall back to model.json's modification time."""
+    path = model_dir / "model.json"
+    if not path.exists():
+        return None
+    fitted = json.loads(path.read_text()).get("fitted")
+    if fitted:
+        return fitted[:10]
+    return pd.Timestamp(path.stat().st_mtime, unit="s", tz="UTC").date().isoformat()
 
 
 def load_model(model_dir: Path) -> tuple[dict, dict]:

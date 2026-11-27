@@ -218,9 +218,11 @@ terminal: amber on black, every label in Title Case, keyboard driven (`/` to sea
 - `api`: `nba serve`, the JSON API. It also refreshes the Film Room from ESPN every 30
   minutes into `data/clips.sqlite3`.
 - `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`
-  every night at 00:00 Pacific and `darko fit` first on Mondays, retrying a failed
-  night up to 4 times, 30 minutes apart. NBA data, the model and CSVs live in
-  `data/`.
+  every night at 00:00 Pacific, retrying a failed night up to 4 times, 30 minutes
+  apart. Once a year, on October 1, it runs `darko fit` first. If that refit fails,
+  the night publishes with the old model and the refit is tried again the next night.
+  Refitting once a year keeps a season's past ratings fixed. NBA data, the model and
+  CSVs live in `data/`.
 
 Games still in progress at midnight are picked up the next night.
 

@@ -151,6 +151,7 @@ def llms_txt(base: str = "https://apm.avyayv.com") -> str:
         "AvPM = points per 100 possessions a player adds vs. average, going into his next game",
         "(offense + defense). Positive defense means better defense. Ratings update at 00:00 PT;",
         "clips refresh every 30 minutes and play from ESPN's CDN (the `video` field).",
+        "The model refits once a year on October 1, so a season's past ratings stay put.",
         "",
         "## Endpoints (all GET)",
         "",

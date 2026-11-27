@@ -17,7 +17,7 @@ import pandas as pd
 
 from nba.data.client import NBAClient
 from nba.data.seasons import FIRST_SEASON, format_season, parse_season
-from nba.pipeline.darko import fit, update
+from nba.pipeline.darko import fit, fitted_on, update
 from nba.web.build import build_site
 
 log = logging.getLogger("darko")
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "publish":
         report = json.loads((model_dir / "report.json").read_text())
-        build_site(Path(args.site_dir), ratings, cells, history, report)
+        build_site(Path(args.site_dir), ratings, cells, history, report, fitted_on(model_dir))
         log.info("built the site in %s", args.site_dir)
 
     regulars = ratings[ratings["games_this_season"] >= args.min_games]
