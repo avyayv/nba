@@ -94,6 +94,17 @@ def test_old_game_rebuilds_lineups_possessions_and_minutes():
     assert (period_two == 16).any(axis=1).all()
     assert not (period_two == 15).any()
 
+    # Shifts: every minute played, and each team's margin counted once per player on.
+    shifts = game.shifts.assign(secs=lambda d: d["end"] - d["start"])
+    played = shifts.groupby("player_id")["secs"].sum() / 60
+    assert played.to_dict() == {11: 24, 12: 24, 13: 14, 14: 24, 15: 10, 16: 24} | {
+        21 + i: 24 for i in range(5)
+    }
+    margins = shifts.groupby("team")["pm"].sum()
+    assert (margins["HOM"], margins["AWY"]) == (5 * -2, 5 * 2)
+    freedom = shifts[shifts["player_id"] == 15][["start", "end", "pm"]].values.tolist()
+    assert freedom == [[120.0, 720.0, -3]]  # in at 10:00 of the 1st, out at the break
+
     box = game.box.set_index("player_id")
     assert 17 not in box.index  # never played
     assert box.loc[15, "minutes"] == 10

@@ -2,6 +2,7 @@
 
 import json
 
+import pandas as pd
 import pytest
 from test_teams import season
 
@@ -9,7 +10,7 @@ from nba.api.queries import Store
 from nba.api.server import ENDPOINTS, dispatch
 from nba.cli.nba import main as nba_cli
 from nba.data.clips import ClipCatalog
-from nba.web.teams import build_teams
+from nba.web.teams import build_rotations, build_teams
 
 
 def _player(pid, name, team, avpm, gp=10, minutes=30.0):
@@ -21,7 +22,7 @@ def _player(pid, name, team, avpm, gp=10, minutes=30.0):
 def _page(p):
     now = {"avpm": p["avpm"], "o": p["o"], "d": p["d"], "box_o": 1, "box_d": 1, "onoff_o": 1,
            "onoff_d": 1, "wo": 0.5, "wd": 0.5, "poss": 5000, "gp": p["gp"]}  # fmt: skip
-    game = {"date": "2026-11-20", "opp": "BOS", "home": True, "min": 30, "pts": 20, "fg2m": 5,
+    game = {"date": "2026-11-20", "season": 2027, "opp": "BOS", "home": True, "min": 30, "pts": 20, "fg2m": 5,
             "fg2a": 9, "fg3m": 2, "fg3a": 5, "ftm": 4, "fta": 4, "oreb": 1, "dreb": 6, "ast": 3,
             "stl": 1, "blk": 1, "tov": 2, "pf": 2, "plus_minus": 5, "avpm": p["avpm"]}  # fmt: skip
     return {"id": p["id"], "name": p["name"], "team": p["team"], "now": now,
@@ -59,6 +60,15 @@ def store(tmp_path):
     ]))  # fmt: skip
     (data / "teams").mkdir()
     (data / "teams" / "DEN.json").write_text(json.dumps(build_teams(*season())[1]["AAA"]))
+    shifts = pd.DataFrame(
+        [("g1", "DEN", 1, 0.0, 600.0, 4), ("g1", "DEN", 1, 900.0, 2880.0, -1)],
+        columns=["game_id", "team", "player_id", "start", "end", "pm"],
+    )
+    results = pd.DataFrame([("g1", "2026-11-20", "DEN", "BOS", 110, 107)],
+                           columns=["game_id", "game_date", "home", "away", "home_pts", "away_pts"])  # fmt: skip
+    (data / "rotations").mkdir()
+    rotations = build_rotations(shifts, results, pd.Series({1: "Nikola Jokić"}), "DEN")
+    (data / "rotations" / "DEN.json").write_text(json.dumps(rotations))
     rows = [
         {"id": 2, "name": "Jalen Williams", "team": "OKC", "poss": 900, "o": 1, "d": 1, "rapm": 2}
     ]
@@ -119,6 +129,9 @@ def test_players_by_id_or_name_and_ambiguous_names_list_candidates(store):
     assert status == 200 and p["id"] == 1 and p["rank"] == 1 and len(p["games"]) == 2
     assert "history" not in p
     assert get(store, "/api/players/2")[1]["name"] == "Jalen Williams"
+    assert len(get(store, "/api/players/1", season="2026-27")[1]["games"]) == 3  # whole season
+    assert get(store, "/api/players/1", season="2025-26")[1]["games"] == []
+    assert get(store, "/api/players/1", season="last year")[0] == 400
     status, err = get(store, "/api/players/williams")
     assert status == 404 and {m["id"] for m in err["matches"]} == {2, 3}
 
@@ -127,6 +140,14 @@ def test_team_what_if_finds_players_by_name(store):
     status, page = get(store, "/api/teams/DEN", minutes="player 3:30")
     assert status == 200 and page["what_if"]["change"] > 0
     assert {r["id"]: r["min"] for r in page["what_if"]["rotation"]}[3] == 30
+
+
+def test_rotations_pick_a_game_by_date(store):
+    status, d = get(store, "/api/teams/DEN/rotations", game="2026-11-20")
+    stints = d["game"]["players"][0]["stints"]
+    assert status == 200 and stints == [[0.0, 600.0, 4], [900.0, 2880.0, -1]]
+    assert d["usage"][0]["share"][:10] == [1.0] * 10 and d["usage"][0]["share"][12] == 0
+    assert get(store, "/api/teams/DEN/rotations", game="2026-01-01")[0] == 404
 
 
 def test_leaderboard_scope_filters_and_sorting(store):
@@ -145,7 +166,8 @@ def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
         assert get(store, path, **params)[0] == 200, e.path
     local = ["--local", str(store.site_dir), "--clips-db", str(store.clips.path)]
     commands = [["players"], ["player", "jokic"], ["movers"], ["distribution"], ["teams"],
-                ["team", "den"], ["team", "den", "--minutes", "3:30"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
+                ["team", "den"], ["team", "den", "--minutes", "3:30"], ["rotation", "den"],
+                ["rotation", "den", "--usage"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
                 ["meta"], ["method"], ["endpoints"], ["get", "/api/teams/DEN"]]  # fmt: skip
     for command in commands:
         assert nba_cli([*local, *command]) == 0, command

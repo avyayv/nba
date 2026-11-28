@@ -50,6 +50,9 @@ _GARBAGE_MARGINS = ((9 * 60, 25), (6 * 60, 20), (0, 10))  # (secs left above, mi
 _GARBAGE_MAX_STARTERS = 2
 
 
+SHIFT_COLUMNS = ["game_id", "team", "player_id", "start", "end", "pm"]
+
+
 @dataclass
 class ParsedGame:
     game_id: str
@@ -64,6 +67,9 @@ class ParsedGame:
     errors: list[str] = field(default_factory=list)  # game unusable
     warnings: list[str] = field(default_factory=list)  # usable, but worth knowing
     final: tuple[int, int] = (0, 0)  # (home, away) points, from the box score
+    # Every stretch a player spent on the floor: team, player_id, start, end (seconds
+    # since tip-off), pm (his team's margin over it).
+    shifts: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHIFT_COLUMNS))
 
     @property
     def usable(self) -> bool:
@@ -115,6 +121,15 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
     off_court_stats: list[str] = []
     rows = []
     prev_elapsed, prev_home, prev_away = 0.0, 0, 0
+    entered = {pid: (0.0, 0, 0) for side in on_court for pid in on_court[side]}
+    shifts = []
+
+    def leave(pid: int, side: str, at: float) -> None:
+        start, home, away = entered.pop(pid)
+        margin = (prev_home - home) - (prev_away - away)
+        if at > start:
+            shifts.append((teams[side]["teamTricode"], pid, start, at,
+                           margin if side == "home" else -margin))  # fmt: skip
 
     # orderNumber is the feed's intended sequence, but it is occasionally corrupted for
     # a block of actions (e.g. a period's last plays sorting after the game's end), so
@@ -139,8 +154,11 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
                 continue
             if action["subType"] == "out":
                 on_court[side].discard(pid)
+                if pid in entered:
+                    leave(pid, side, elapsed)
             else:
                 on_court[side].add(pid)
+                entered.setdefault(pid, (elapsed, prev_home, prev_away))
             continue
 
         if any(len(on_court[s]) != LINEUP_SIZE for s in on_court):
@@ -178,6 +196,15 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
         parsed.errors.append("no play-by-play")
     if parsed.errors:
         return parsed
+
+    game_end = _elapsed(rows[-1]["period"], "PT00M00.00S")
+    for side in on_court:
+        for pid in list(on_court[side]):
+            if pid in entered:
+                leave(pid, side, max(game_end, prev_elapsed))
+    parsed.shifts = pd.DataFrame(
+        [(game_id, *s) for s in shifts], columns=SHIFT_COLUMNS
+    ).sort_values(["team", "start"], ignore_index=True)
 
     events = pd.DataFrame(rows)
     events["poss_home"], events["poss_away"] = _possession_credit(events)

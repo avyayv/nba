@@ -53,6 +53,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
 | `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
+| `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/clips`, `/api/clips/{id}` | Film Room search (`q`, `team`, `kind`, `date`, `player`, `sort`); one clip with its video URL |
 | `/api/search` | players, teams and clips at once |
 | `/api/meta`, `/api/method`, `/api/health` | coverage, model and accuracy, liveness |
@@ -67,6 +68,7 @@ uv run nba player jokic
 uv run nba clips curry --kind Three-Pointers
 uv run nba team okc
 uv run nba team lal --minutes reaves:34   # what if he came back for 34 a night
+uv run nba rotation lal                   # last game's rotation chart, one column a minute
 uv run nba search wemby
 uv run nba endpoints
 uv run nba --json get "/api/players?sort=d&limit=3"
@@ -227,16 +229,24 @@ season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
 terminal: amber on black, every label in Title Case, keyboard driven (`/` to search,
 `1`–`6` to switch pages, `N`/`P`/`Esc` in the video player).
 
-- **Leaders:** sortable AvPM table with trend sparklines, 30-day movers, the AvPM
+- **Players:** sortable AvPM table with trend sparklines, 30-day movers, the AvPM
   distribution and top teams.
-- **Player pages:** AvPM history (overall, offense/defense, box vs on/off), box/on-off
-  weights, projected box score with percentiles, and the game log.
+- **Player pages:** a header with AvPM and its parts, then tabs: Overview (AvPM history,
+  box/on-off weights, last 5 games), Projections (next-game box score with percentiles;
+  click a stat for its projection over time), Seasons (per-game averages, shooting, AvPM
+  and RAPM for every season since 2003-04), Game Log (any season) and Film.
 - **Teams:** every team's rating, record, projected record and actual net rating. Each
-  team has a page with its rotation (minutes, last five games, AvPM, contribution,
-  on/off), four factors with league ranks, point margin over the season, its most-used
-  lineups and the game log. The minutes are editable: type a player's minutes (or
-  "Bring Back" someone who's out) and the rating, rank and projected record update,
-  with the rest of the rotation rescaled to 240. The link keeps the edited lineup.
+  team has a page with tabs:
+  - **Overview:** record splits, actual ratings and four factors with league ranks, top
+    contributors, point margin over the season, last five games.
+  - **Minutes:** the rotation's minutes over the last five games, AvPM, contribution and
+    on/off. The minutes are editable: type a player's minutes (or "Bring Back" someone
+    who's out) and the rating, rank and projected record update, with the rest of the
+    rotation rescaled to 240. The link keeps the edited lineup.
+  - **Rotation:** the rotation chart. Who was on the floor when in any game this season,
+    each stint coloured by the margin while he was on, plus a season view of how often
+    each player is on the floor in each minute.
+  - **Players**, **Lineups** (most-used five-man units), **Games** and **Film**.
 - **RAPM:** season leaderboards.
 - **Method:** the model in brief, plus projection accuracy.
 - **Film:** the clip grid with search and filters; clips play in an overlay straight

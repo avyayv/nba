@@ -33,7 +33,7 @@ from pathlib import Path
 import pandas as pd
 
 from nba.data.client import GAME_FINAL, NBAClient
-from nba.data.games import ParsedGame, parse_game
+from nba.data.games import SHIFT_COLUMNS, ParsedGame, parse_game
 from nba.data.legacy import to_live
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,8 @@ class SeasonData:
     # Every game's final score, excluded games included: game_id, game_date, home, away,
     # home_pts, away_pts. Empty for seasons cached before it was kept.
     results: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=RESULT_COLUMNS))
+    # Every player's stretches on the floor (games.SHIFT_COLUMNS), usable games only.
+    shifts: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHIFT_COLUMNS))
 
     @property
     def n_games(self) -> int:
@@ -113,6 +115,7 @@ def load_seasons(seasons: Iterable[int], season_type: str, client: NBAClient) ->
         excluded={k: v for p in parts for k, v in p.excluded.items()},
         warnings={k: v for p in parts for k, v in p.warnings.items()},
         results=concat_results([p.results for p in parts]),
+        shifts=_shifts([p.shifts for p in parts]),
     )
 
 
@@ -131,7 +134,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
     cache = client.cache_dir / "parsed" / f"{season_type}_{season}_v{version}"
     if finished and (cache / "report.json").exists():
         report = json.loads((cache / "report.json").read_text())
-        results = cache / "results.parquet"
+        results, shifts = cache / "results.parquet", cache / "shifts.parquet"
         return SeasonData(
             events=pd.read_parquet(cache / "events.parquet"),
             box=pd.read_parquet(cache / "box.parquet"),
@@ -139,9 +142,10 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
             excluded=report["excluded"],
             warnings=report["warnings"],
             results=pd.read_parquet(results) if results.exists() else _results([]),
+            shifts=pd.read_parquet(shifts) if shifts.exists() else _shifts([]),
         )
 
-    events, box, excluded, warnings, games = [], [], {}, {}, []
+    events, box, excluded, warnings, games, shifts = [], [], {}, {}, [], []
     complete = True
     for game_id, game in _games(season, season_type, client):
         if game is None:
@@ -155,6 +159,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
             warnings[game_id] = game.warnings
         events.append(game.events)
         box.append(game.box)
+        shifts.append(game.shifts)
     if not events:
         return None
 
@@ -165,6 +170,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         excluded=excluded,
         warnings=warnings,
         results=_results(games),
+        shifts=_shifts(shifts),
     )
     # An offline or partial load may be missing games, so it never stands in for the
     # full season.
@@ -173,6 +179,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         data.events.to_parquet(cache / "events.parquet")
         data.box.to_parquet(cache / "box.parquet")
         data.results.to_parquet(cache / "results.parquet")
+        data.shifts.to_parquet(cache / "shifts.parquet")
         (cache / "report.json").write_text(json.dumps({"excluded": excluded, "warnings": warnings}))
     return data
 
@@ -220,6 +227,13 @@ def backfill(client: NBAClient, seasons: Iterable[int], pause: float = 300.0) ->
 def _results(games: list[ParsedGame]) -> pd.DataFrame:
     rows = [(g.game_id, g.game_date, g.home, g.away, *g.final) for g in games]
     return pd.DataFrame(rows, columns=RESULT_COLUMNS)
+
+
+def _shifts(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return pd.DataFrame(columns=SHIFT_COLUMNS)
+    return pd.concat(parts, ignore_index=True)
 
 
 def _try_download(client: NBAClient):

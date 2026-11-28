@@ -69,11 +69,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     Endpoint(
         "/api/players/{key}",
-        "One player by id or name: ratings, AvPM history, projected box score, game log.",
+        "One player by id or name: ratings, AvPM history, projected box score, seasons, game log.",
         Q.player,
         (
             ("history", "include the per-game history (default true)"),
             ("games", "game-log rows (default 25)"),
+            ("season", "a whole season's game log instead, e.g. 2008-09"),
         ),
     ),
     Endpoint("/api/players/{key}/clips", "Video clips of a player.", Q.player_clips, PAGE),
@@ -92,6 +93,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "four factors with league ranks, game log.",
         Q.team,
         (("minutes", "what-if: player:minutes pairs by id or name, e.g. reaves:34,looney:0"),),
+    ),
+    Endpoint(
+        "/api/teams/{abbr}/rotations",
+        "Who was on the floor when: one game's stints per player, and each player's "
+        "minute-by-minute share of games on the floor this season.",
+        Q.team_rotations,
+        (("game", "game id or date (YYYY-MM-DD); newest by default"),),
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
     Endpoint(

@@ -214,7 +214,7 @@ async function playersView() {
 
   app.innerHTML = `<div class="grid">
     <section class="p">
-      <h2>1) AvPM Leaders <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
+      <h2>1) Players <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
         <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
       <div class="scroll"><table class="t" id="board"><thead><tr>
@@ -264,80 +264,141 @@ async function playersView() {
   }).catch(() => { latest.tBodies[0].innerHTML = `<tr><td class="l dim">Film Room Offline</td></tr>`; });
 }
 
-async function playerView(id) {
+// Page tabs for a player or team: links, so each tab has its own address.
+const pageTabs = (base, list, cur) => `<nav class="ptabs" aria-label="Sections">${list.map(([k, label], i) => `<a href="${base}${i ? `/${k}` : ""}"${k === cur ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+// A clip grid with Load More, for a player's or team's film tab.
+function filmGrid(el, path, empty) {
+  let shown = [];
+  const page = async () => {
+    const d = await api(path, { limit: 24, offset: shown.length });
+    shown = shown.concat(remember(d.clips));
+    reel = shown;
+    el.innerHTML = `<div class="reel">${shown.map(tile).join("") || `<p class="msg">${empty}</p>`}</div>${d.hasMore ? `<p class="more"><button type="button" class="tabs-btn">Load More</button></p>` : ""}`;
+    el.querySelector(".more button")?.addEventListener("click", page);
+  };
+  el.addEventListener("click", (e) => { const t = e.target.closest("[data-clip]"); if (t) openClip(clipStore.get(t.dataset.clip)); });
+  page().catch(() => { el.innerHTML = `<p class="msg">FILM ROOM OFFLINE</p>`; });
+}
+const szn = (y) => `${y - 1}-${String(y).slice(2)}`;
+const pctf = (v) => (v == null ? "–" : (v * 100).toFixed(1));
+
+const PLAYER_TABS = [["overview", "Overview"], ["projections", "Projections"], ["seasons", "Seasons"], ["log", "Game Log"], ["film", "Film"]];
+
+async function playerView(id, tab = "overview", query = "") {
   const [p, players, meta] = await Promise.all([load(`players/${id}.json`), load("players.json"), load("meta.json")]);
   const pool = players.filter((x) => x.gp >= 5 && x.min >= 15).sort((a, b) => b.avpm - a.avpm);
   const rank = pool.findIndex((x) => x.id === p.id) + 1;
   const row = players.find((x) => x.id === p.id) || {};
   const s = p.series, n = p.now;
-  const statMeta = Object.fromEntries(meta.stats.map((x) => [x.name, x]));
-  const state = { mode: "avpm", range: "all" };
-  const weights = (label, total, box, onoff, w) => {
-    const on = Math.round(w * 100);
-    return `<div><h3><span>${label}</span><span class="${tone(total)}">${sg(total)}</span></h3>
-      <div class="row"><span class="dim">ON/OFF</span><span class="bars" style="color:var(--onoff)">${blocks(w, 24)}</span><span>${on}%</span><span class="${tone(onoff)}">${sg(onoff)}</span></div>
-      <div class="row"><span class="dim">BOX</span><span class="bars" style="color:var(--box)">${blocks(1 - w, 24)}</span><span>${100 - on}%</span><span class="${tone(box)}">${sg(box)}</span></div></div>`;
-  };
-  const projRows = STAT_ORDER.filter((k) => p.proj[k]).map((k) => {
-    const st = statMeta[k] || {}, pr = p.proj[k];
-    const f = (v) => (v == null ? "–" : st.pct ? `${(v * 100).toFixed(1)}%` : v.toFixed(1));
-    return `<tr><td class="l w">${SHORT[k] || k}</td><td class="big">${f(pr.now)}</td><td class="dim">${f(pr.league)}</td>
-      <td class="l bars">${pr.pctile == null ? "" : blocks(pr.pctile / 100, 20)}</td><td>${pr.pctile == null ? "" : Math.round(pr.pctile)}</td></tr>`;
-  }).join("");
+  if (!PLAYER_TABS.some(([k]) => k === tab)) tab = "overview";
 
-  app.innerHTML = `<div class="grid pl">
-    <div class="stack">
-      <section class="p"><h2><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a></h2>
-        <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
-          <div><h1>${esc(p.name)}</h1><p>${p.team} ${rank ? `· #${rank} Of ${pool.length}` : "· Outside Rotation"} · ${n.gp} GP</p></div></div>
-        <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM, Next Game</span></div>
-        <dl class="kv">
-          <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
+  const hero = `<section class="p hero">
+    <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
+      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p></div></div>
+    <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM</span></div>
+    <dl class="kv strip">
+      <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
+      <div><dt>MIN/G</dt><dd>${fx(p.proj.minutes?.now)}</dd></div><div><dt>30D</dt><dd class="${tone(row.d30)}">${sg(row.d30)}</dd></div>
+    </dl></section>
+    ${pageTabs(`#/player/${p.id}`, PLAYER_TABS, tab)}`;
+
+  if (tab === "overview") {
+    const weights = (label, total, box, onoff, w) => {
+      const on = Math.round(w * 100);
+      return `<div><h3><span>${label}</span><span class="${tone(total)}">${sg(total)}</span></h3>
+        <div class="row"><span class="dim">ON/OFF</span><span class="bars" style="color:var(--onoff)">${blocks(w, 24)}</span><span>${on}%</span><span class="${tone(onoff)}">${sg(onoff)}</span></div>
+        <div class="row"><span class="dim">BOX</span><span class="bars" style="color:var(--box)">${blocks(1 - w, 24)}</span><span>${100 - on}%</span><span class="${tone(box)}">${sg(box)}</span></div></div>`;
+    };
+    const state = { mode: "avpm", range: "all" };
+    app.innerHTML = `${hero}<div class="grid pl">
+      <div class="stack">
+        <section class="p"><h2>Ratings</h2><dl class="kv">
           <div><dt>BOX O</dt><dd class="${tone(n.box_o)}">${sg(n.box_o)}</dd></div><div><dt>BOX D</dt><dd class="${tone(n.box_d)}">${sg(n.box_d)}</dd></div>
           <div><dt>ON/OFF O</dt><dd class="${tone(n.onoff_o)}">${sg(n.onoff_o)}</dd></div><div><dt>ON/OFF D</dt><dd class="${tone(n.onoff_d)}">${sg(n.onoff_d)}</dd></div>
-          <div><dt>MIN/G</dt><dd>${fx(p.proj.minutes?.now)}</dd></div><div><dt>30D</dt><dd class="${tone(row.d30)}">${sg(row.d30)}</dd></div>
-          <div><dt>POSS</dt><dd>${int(n.poss)}</dd></div><div><dt>LAST</dt><dd>${row.last ? day(row.last) : "–"}</dd></div>
-        </dl>
-      </section>
-      <section class="p"><h2>Weights ${info("More career possessions → more weight on on/off.")}</h2><div class="wt">
-        ${weights("OFFENSE", n.o, n.box_o, n.onoff_o, n.wo)}${weights("DEFENSE", n.d, n.box_d, n.onoff_d, n.wd)}</div></section>
-    </div>
-    <div class="stack">
+          <div><dt>POSS</dt><dd>${int(n.poss)}</dd></div><div><dt>LAST</dt><dd>${row.last ? day(row.last) : "–"}</dd></div></dl></section>
+        <section class="p"><h2>Weights ${info("More career possessions → more weight on on/off.")}</h2><div class="wt">
+          ${weights("OFFENSE", n.o, n.box_o, n.onoff_o, n.wo)}${weights("DEFENSE", n.d, n.box_d, n.onoff_d, n.wd)}</div></section>
+      </div>
       <section class="p"><h2>History <span class="ctl">${tabs("mode", [["avpm", "AvPM"], ["od", "Off/Def"], ["parts", "Box/On-Off"]], state.mode)} ${tabs("range", [["season", "1S"], ["two", "2S"], ["all", "Max"]], state.range)}</span></h2>
         <div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
-      <section class="p"><h2>Film <span class="ctl"><a class="tabs" href="#/film?player=${encodeURIComponent(p.name)}"><button type="button" tabindex="-1">All Clips</button></a></span></h2>
-        <div class="reel small" id="film"><p class="msg">LOADING CLIPS…</p></div></section>
-      <section class="p"><h2>Projected Box Score <span class="ctl dim">Per 100</span></h2><div class="scroll"><table class="t">
-        <thead><tr><th class="l">Stat</th><th>Proj</th><th>Lg</th><th class="l">Percentile</th><th></th></tr></thead><tbody>${projRows}</tbody></table></div></section>
     </div>
-  </div>
-  <section class="p"><h2>Game Log</h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>Min</th><th>Pts</th><th>2P</th><th>3P</th><th>FT</th><th>Reb</th><th>Ast</th><th>Stl</th><th>Blk</th><th>TO</th><th>+/−</th><th>AvPM</th></tr></thead>
-    <tbody>${p.games.map((g) => `<tr><td class="l dim">${day(g.date)}</td><td class="l">${g.home ? "vs" : "@ "} ${g.opp}</td><td>${fx(g.min)}</td><td class="big">${g.pts}</td>
-      <td>${g.fg2m}-${g.fg2a}</td><td>${g.fg3m}-${g.fg3a}</td><td>${g.ftm}-${g.fta}</td><td>${g.oreb + g.dreb}</td><td>${g.ast}</td><td>${g.stl}</td><td>${g.blk}</td><td>${g.tov}</td>
-      <td class="${tone(g.plus_minus)}">${sg(g.plus_minus, 0)}</td><td class="${tone(g.avpm)}">${sg(g.avpm)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    <section class="p"><h2>Last 5 <span class="ctl"><a class="tabs" href="#/player/${p.id}/log"><button type="button" tabindex="-1">Game Log</button></a></span></h2><div class="scroll">${gameLog(p.games.slice(0, 5))}</div></section>`;
+    const draw = () => {
+      const seasons = [...new Set(s.season)];
+      const keep = state.range === "season" ? seasons.slice(-1) : state.range === "two" ? seasons.slice(-2) : seasons;
+      const idx = s.season.map((x, i) => (keep.includes(x) ? i : -1)).filter((i) => i >= 0);
+      const pick = (a) => idx.map((i) => a[i]);
+      const series = state.mode === "avpm" ? [{ label: "AvPM", color: "#ffa028", values: pick(s.avpm), width: 2 }]
+        : state.mode === "od" ? [{ label: "OFF", color: "#5ab0ff", values: pick(s.o) }, { label: "DEF", color: "#c78bff", values: pick(s.d) }]
+          : [{ label: "BOX", color: "#ffd84d", values: pick(s.box) }, { label: "ON/OFF", color: "#35d06a", values: pick(s.onoff) }];
+      document.getElementById("legend").innerHTML = series.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join("");
+      lineChart(document.getElementById("chart"), { dates: pick(s.date), seasons: pick(s.season), teams: pick(s.team), series });
+    };
+    draw();
+    onTabs("mode", (v) => { state.mode = v; draw(); });
+    onTabs("range", (v) => { state.range = v; draw(); });
+    return;
+  }
 
-  const draw = () => {
-    const seasons = [...new Set(s.season)];
-    const keep = state.range === "season" ? seasons.slice(-1) : state.range === "two" ? seasons.slice(-2) : seasons;
-    const idx = s.season.map((x, i) => (keep.includes(x) ? i : -1)).filter((i) => i >= 0);
-    const pick = (a) => idx.map((i) => a[i]);
-    const series = state.mode === "avpm" ? [{ label: "AvPM", color: "#ffa028", values: pick(s.avpm), width: 2 }]
-      : state.mode === "od" ? [{ label: "OFF", color: "#5ab0ff", values: pick(s.o) }, { label: "DEF", color: "#c78bff", values: pick(s.d) }]
-        : [{ label: "BOX", color: "#ffd84d", values: pick(s.box) }, { label: "ON/OFF", color: "#35d06a", values: pick(s.onoff) }];
-    document.getElementById("legend").innerHTML = series.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join("");
-    lineChart(document.getElementById("chart"), { dates: pick(s.date), seasons: pick(s.season), teams: pick(s.team), series });
-  };
-  draw();
-  onTabs("mode", (v) => { state.mode = v; draw(); });
-  onTabs("range", (v) => { state.range = v; draw(); });
+  if (tab === "projections") {
+    const statMeta = Object.fromEntries(meta.stats.map((x) => [x.name, x]));
+    const keys = STAT_ORDER.filter((k) => p.proj[k]);
+    const fmt = (k, v) => (v == null ? "–" : statMeta[k]?.pct ? `${(v * 100).toFixed(1)}%` : v.toFixed(1));
+    const state = { stat: "pts", range: "two" };
+    app.innerHTML = `${hero}<div class="grid pl">
+      <section class="p"><h2>Next Game <span class="ctl dim">Per 100</span></h2><div class="scroll"><table class="t" id="proj">
+        <thead><tr><th class="l">Stat</th><th>Proj</th><th>Lg</th><th class="l">Percentile</th><th></th></tr></thead>
+        <tbody>${keys.map((k) => { const pr = p.proj[k]; return `<tr data-stat="${k}"><td class="l w">${SHORT[k] || k}</td><td class="big">${fmt(k, pr.now)}</td><td class="dim">${fmt(k, pr.league)}</td>
+          <td class="l bars">${pr.pctile == null ? "" : blocks(pr.pctile / 100, 20)}</td><td>${pr.pctile == null ? "" : Math.round(pr.pctile)}</td></tr>`; }).join("")}</tbody></table></div></section>
+      <section class="p"><h2 id="ptitle"></h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
+    </div>`;
+    const draw = () => {
+      const seasons = [...new Set(s.season)].slice(-2);
+      const idx = s.season.map((x, i) => (seasons.includes(x) ? i : -1)).filter((i) => i >= 0);
+      const st = statMeta[state.stat] || {}, scale = st.pct ? 100 : 1;
+      document.getElementById("ptitle").innerHTML = `${SHORT[state.stat] || state.stat} <span class="ctl dim">Last 2 Seasons</span>`;
+      document.getElementById("legend").innerHTML = `<span><i style="background:#ffa028"></i>PROJECTED</span>`;
+      const vals = idx.map((i) => (p.proj[state.stat].hist[i] == null ? null : p.proj[state.stat].hist[i] * scale));
+      lineChart(document.getElementById("chart"), { dates: idx.map((i) => s.date[i]), seasons: idx.map((i) => s.season[i]), teams: idx.map((i) => s.team[i]), series: [{ label: SHORT[state.stat], color: "#ffa028", values: vals, width: 2 }] });
+      document.querySelectorAll("#proj tr[data-stat]").forEach((tr) => tr.classList.toggle("open", tr.dataset.stat === state.stat));
+    };
+    document.querySelector("#proj tbody").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-stat]"); if (tr) { state.stat = tr.dataset.stat; draw(); } });
+    draw();
+    return;
+  }
 
-  const film = document.getElementById("film");
-  api(`/players/${p.id}/clips`, { limit: 8 }).then((d) => {
-    film.innerHTML = remember(d.clips).map(tile).join("") || `<p class="msg">NO RECENT CLIPS OF ${esc(surname(p.name).toUpperCase())}</p>`;
-    wireClips(film, d.clips);
-  }).catch(() => { film.innerHTML = `<p class="msg">FILM ROOM OFFLINE</p>`; });
+  if (tab === "seasons") {
+    const rows = p.seasons || [];
+    const best = Math.max(...rows.map((r) => r.avpm ?? -99));
+    app.innerHTML = `${hero}<section class="p"><h2>Seasons <span class="ctl dim">Per Game</span></h2><div class="scroll"><table class="t" id="szn">
+      <thead><tr><th class="l">Season</th><th class="l">Tm</th><th>GP</th><th>GS</th><th>Min</th><th>Pts</th><th>Reb</th><th>Ast</th><th class="hide-sm">Stl</th><th class="hide-sm">Blk</th><th class="hide-sm">TO</th>
+        <th class="hide-sm">FG%</th><th class="hide-sm">3P%</th><th class="hide-sm">FT%</th><th>TS%</th><th class="hide-sm">+/−</th><th>AvPM</th><th class="hide-sm">Off</th><th class="hide-sm">Def</th><th>RAPM</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr data-season="${r.season}"${r.avpm === best ? ' class="open"' : ""}><td class="l w"><a href="#/player/${p.id}/log?season=${r.season}">${r.season}</a></td><td class="l">${r.team}</td><td>${r.gp}</td><td class="dim">${r.gs}</td><td>${fx(r.min)}</td>
+        <td class="big">${fx(r.pts)}</td><td>${fx(r.reb)}</td><td>${fx(r.ast)}</td><td class="hide-sm">${fx(r.stl)}</td><td class="hide-sm">${fx(r.blk)}</td><td class="hide-sm">${fx(r.tov)}</td>
+        <td class="hide-sm">${pctf(r.fg_pct)}</td><td class="hide-sm">${pctf(r.fg3_pct)}</td><td class="hide-sm">${pctf(r.ft_pct)}</td><td>${pctf(r.ts_pct)}</td><td class="hide-sm ${tone(r.pm)}">${sg(r.pm, 1)}</td>
+        <td class="big ${tone(r.avpm)}">${sg(r.avpm)}</td><td class="hide-sm ${tone(r.o)}">${sg(r.o)}</td><td class="hide-sm ${tone(r.d)}">${sg(r.d)}</td><td class="${tone(r.rapm)}">${sg(r.rapm)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    return;
+  }
+
+  if (tab === "log") {
+    const seasons = [...new Set(p.games.map((g) => g.season))];
+    const want = new URLSearchParams(query).get("season");
+    const pick = seasons.find((y) => szn(y) === want) ?? seasons[0];
+    app.innerHTML = `${hero}<section class="p"><h2>Game Log <span class="ctl"><span class="tabs"><select id="lseason" aria-label="Season">${seasons.map((y) => `<option value="${szn(y)}"${y === pick ? " selected" : ""}>${szn(y)}</option>`).join("")}</select></span></span></h2>
+      <div class="scroll">${gameLog(p.games.filter((g) => g.season === pick))}</div></section>`;
+    document.getElementById("lseason").addEventListener("change", (e) => { location.hash = `#/player/${p.id}/log?season=${e.target.value}`; });
+    return;
+  }
+
+  app.innerHTML = `${hero}<section class="p"><h2>Film <span class="ctl"><a class="tabs" href="#/film?player=${encodeURIComponent(p.name)}"><button type="button" tabindex="-1">Film Room</button></a></span></h2><div id="film"><p class="msg">LOADING CLIPS…</p></div></section>`;
+  filmGrid(document.getElementById("film"), `/players/${p.id}/clips`, `NO RECENT CLIPS OF ${esc(surname(p.name).toUpperCase())}`);
 }
+
+const gameLog = (games) => `<table class="t">
+  <thead><tr><th class="l">Date</th><th class="l">Opp</th><th>Min</th><th>Pts</th><th>2P</th><th>3P</th><th>FT</th><th>Reb</th><th>Ast</th><th class="hide-sm">Stl</th><th class="hide-sm">Blk</th><th class="hide-sm">TO</th><th>+/−</th><th>AvPM</th></tr></thead>
+  <tbody>${games.map((g) => `<tr><td class="l dim">${day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td>${fx(g.min)}</td><td class="big">${g.pts}</td>
+    <td>${g.fg2m}-${g.fg2a}</td><td>${g.fg3m}-${g.fg3a}</td><td>${g.ftm}-${g.fta}</td><td>${g.oreb + g.dreb}</td><td>${g.ast}</td><td class="hide-sm">${g.stl}</td><td class="hide-sm">${g.blk}</td><td class="hide-sm">${g.tov}</td>
+    <td class="${tone(g.plus_minus)}">${sg(g.plus_minus, 0)}</td><td class="${tone(g.avpm)}">${sg(g.avpm)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="14">No Games</td></tr>`}</tbody></table>`;
 
 async function teamsView() {
   const teams = await load("teams.json");
@@ -358,76 +419,198 @@ async function teamsView() {
   app.querySelectorAll("tr[data-team]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = `#/teams/${tr.dataset.team}`; }));
 }
 
-async function teamView(abbr, query) {
+const TEAM_TABS = [["overview", "Overview"], ["minutes", "Minutes"], ["rotation", "Rotation"], ["players", "Players"], ["lineups", "Lineups"], ["games", "Games"], ["film", "Film"]];
+
+async function teamView(abbr, tab = "overview", query = "") {
   const [t, teams] = await Promise.all([load(`teams/${abbr}.json`), load("teams.json")]);
   const r = t.record, a = t.actual || {};
-  const pct = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+  if (!TEAM_TABS.some(([k]) => k === tab)) tab = "overview";
   const rk = (n) => (n == null ? "" : `<span class="dim">#${n}</span>`);
-  // A rank as a bar: 1st fills it, 30th empties it.
-  const rankBar = (n) => (n == null ? "" : `<span class="bars ${n <= 10 ? "pos" : n > 20 ? "neg" : ""}">${blocks((teams.length - n) / (teams.length - 1), 12)}</span>`);
-  const factor = (label, k) => `<tr><td class="l w">${label}</td><td class="big">${pct(a[k])}</td><td>${rk(a[`${k}_rank`])}</td><td class="l">${rankBar(a[`${k}_rank`])}</td>
-    <td>${pct(a[`opp_${k}`])}</td><td>${rk(a[`opp_${k}_rank`])}</td><td class="l">${rankBar(a[`opp_${k}_rank`])}</td></tr>`;
-  const playing = t.rotation.filter((p) => p.min > 0), out = t.rotation.filter((p) => !(p.min > 0));
-  const lastCells = (p) => p.last.map((m) => (m == null ? `<span class="dim">··</span>` : String(Math.round(m)).padStart(2, " "))).join(" ");
-  const rotRow = (p) => {
-    const diff = p.on != null && p.off != null ? p.on - p.off : null;
-    const few = p.on_poss < 150 ? " dim" : ""; // on/off over a handful of possessions is noise
-    return `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a>${p.starts >= 3 ? ` <span class="dim">S</span>` : ""}</td>
-      <td><input class="mi" type="number" inputmode="decimal" min="0" max="48" step="1" data-mi="${p.id}" aria-label="${esc(p.name)} minutes"></td>
-      <td class="l bars amb hide-sm" data-bar="${p.id}"></td>
-      <td class="l pre hide-sm">${lastCells(p)}</td><td class="hide-sm dim">${fx(p.mpg)}</td>
-      <td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="hide-md ${tone(p.o)}">${sg(p.o)}</td><td class="hide-md ${tone(p.d)}">${sg(p.d)}</td>
-      <td class="big" data-imp="${p.id}"></td><td class="hide-sm ${few || tone(p.on)}">${sg(p.on, 1)}</td><td class="hide-sm ${few || tone(p.off)}">${sg(p.off, 1)}</td><td class="${few || tone(diff)}">${sg(diff, 1)}</td></tr>`;
-  };
   const games = [...t.games].reverse();
   let w = 0, l = 0;
   const running = games.map((g) => (g.result === "W" ? ++w : ++l, `${w}-${l}`));
+  const gameRows = (list) => list.map((g) => { const i = t.games.indexOf(g); return `<tr><td class="l dim">${day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
+    <td class="w">${g.pts}-${g.opp_pts}</td><td class="${tone(g.pts - g.opp_pts)}">${sg(g.pts - g.opp_pts, 0)}</td><td class="dim">${running[games.length - 1 - i]}</td></tr>`; }).join("");
+  const gameTable = (list) => `<table class="t"><thead><tr><th class="l">Date</th><th class="l">Opp</th><th class="l"></th><th>Score</th><th>Margin</th><th>Record</th></tr></thead><tbody>${gameRows(list)}</tbody></table>`;
 
-  app.innerHTML = `<div class="grid pl">
-    <div class="stack">
-      <section class="p"><h2>${t.team}</h2>
-        <div class="ph one"><div><h1>${esc(TEAM_NAMES[t.team] || t.team)}</h1><p>#${t.rank} Of ${teams.length} · ${r.w}-${r.l} · ${r.streak || "–"}</p></div></div>
-        <div class="quote"><span class="v" id="tnet"></span><span class="r" id="tnote"></span></div>
-        <dl class="kv">
-          <div><dt>OFF</dt><dd id="to"></dd></div><div><dt>DEF</dt><dd id="td"></dd></div>
-          <div><dt>PROJ</dt><dd id="tproj"></dd></div><div><dt>PACE OF</dt><dd id="twins"></dd></div>
+  const hero = `<section class="p hero">
+    <div class="ph one"><div><h1>${esc(TEAM_NAMES[t.team] || t.team)}</h1><p>#${t.rank} Of ${teams.length} · ${r.w}-${r.l} · ${r.streak || "–"}</p></div></div>
+    <div class="quote"><span class="v ${tone(t.net)}" id="tnet">${sg(t.net)}</span><span class="r" id="tnote">Team Rating</span></div>
+    <dl class="kv strip">
+      <div><dt>OFF</dt><dd id="to" class="${tone(t.o)}">${sg(t.o)}</dd></div><div><dt>DEF</dt><dd id="td" class="${tone(t.d)}">${sg(t.d)}</dd></div>
+      <div><dt>PROJ</dt><dd id="tproj">${Math.round(t.proj.w)}-${Math.round(t.proj.l)}</dd></div><div><dt>LAST 10</dt><dd>${r.last10}</dd></div>
+    </dl></section>
+    ${pageTabs(`#/teams/${t.team}`, TEAM_TABS, tab)}`;
+
+  if (tab === "overview") {
+    const pct = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+    // A rank as a bar: 1st fills it, 30th empties it.
+    const rankBar = (n) => (n == null ? "" : `<span class="bars ${n <= 10 ? "pos" : n > 20 ? "neg" : ""}">${blocks((teams.length - n) / (teams.length - 1), 12)}</span>`);
+    const factor = (label, k) => `<tr><td class="l w">${label}</td><td class="big">${pct(a[k])}</td><td>${rk(a[`${k}_rank`])}</td><td class="l">${rankBar(a[`${k}_rank`])}</td>
+      <td>${pct(a[`opp_${k}`])}</td><td>${rk(a[`opp_${k}_rank`])}</td><td class="l">${rankBar(a[`opp_${k}_rank`])}</td></tr>`;
+    const top = [...t.rotation].sort((x, y) => y.impact - x.impact).slice(0, 5);
+    app.innerHTML = `${hero}<div class="grid pl">
+      <div class="stack">
+        <section class="p"><h2>Season</h2><dl class="kv">
           <div><dt>HOME</dt><dd>${r.home}</dd></div><div><dt>AWAY</dt><dd>${r.away}</dd></div>
-          <div><dt>LAST 10</dt><dd>${r.last10}</dd></div><div><dt>MARGIN</dt><dd class="${tone(r.margin)}">${sg(r.margin, 1)}</dd></div>
+          <div><dt>MARGIN</dt><dd class="${tone(r.margin)}">${sg(r.margin, 1)}</dd></div><div><dt>PACE</dt><dd>${fx(a.pace)}</dd></div>
           <div><dt>ORTG</dt><dd>${fx(a.ortg)} ${rk(a.ortg_rank)}</dd></div><div><dt>DRTG</dt><dd>${fx(a.drtg)} ${rk(a.drtg_rank)}</dd></div>
-          <div><dt>NET</dt><dd class="${tone(a.net)}">${sg(a.net, 1)} ${rk(a.net_rank)}</dd></div><div><dt>PACE</dt><dd>${fx(a.pace)}</dd></div>
-        </dl>
-        <p class="sub-act" style="margin:8px"><a class="tabs" href="#/film?team=${t.team}"><button type="button" tabindex="-1">${esc(TEAM_NAMES[t.team] || t.team)} Film</button></a></p>
-      </section>
-      <section class="p"><h2>Four Factors</h2><div class="scroll"><table class="t">
-        <thead><tr><th class="l"></th><th>Team</th><th></th><th></th><th>Opp</th><th></th><th></th></tr></thead>
-        <tbody>${factor("eFG%", "efg")}${factor("TOV%", "tov")}${factor("ORB%", "orb")}${factor("FT/FGA", "ftr")}</tbody></table></div></section>
-    </div>
-    <div class="stack">
-      <section class="p"><h2>Rotation ${info("Minutes from the last 5 games (missed = 0). Edit them to try a lineup; everyone else rescales to 240.")}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
-        <p class="whatif" id="whatif"></p><div class="scroll"><table class="t" id="rotation">
-        <thead><tr><th class="l">Player</th><th>Min</th><th class="hide-sm"></th><th class="l hide-sm">Last 5 →</th><th class="hide-sm">Szn</th><th>AvPM</th><th class="hide-md">Off</th><th class="hide-md">Def</th>
-          <th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th><th class="hide-sm" title="Team net per 100 possessions with him on the floor">Net On</th><th class="hide-sm" title="Team net per 100 possessions with him off the floor">Net Off</th><th title="Net on minus net off; grey under 150 possessions">On−Off</th></tr></thead>
-        <tbody>${playing.map(rotRow).join("")}${out.length ? `<tr><td class="l dim" colspan="12">Out</td></tr>${out.map(rotRow).join("")}` : ""}</tbody></table></div></section>
-      <section class="p"><h2>Point Margin</h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
-    </div>
-  </div>
-  <div class="grid">
-  <section class="p"><h2>Top Lineups ${info("Most-used five-man units, per 100 possessions, garbage time excluded.")}</h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Lineup</th><th>Poss</th><th>ORtg</th><th>DRtg</th><th>Net</th></tr></thead>
-    <tbody>${t.lineups.map((u) => `<tr><td class="l w">${u.ids.map((id, i) => `<a href="#/player/${id}">${esc(surname(u.names[i]))}</a>`).join(" · ")}</td><td>${int(u.poss)}</td><td>${fx(u.ortg)}</td><td>${fx(u.drtg)}</td><td class="big ${tone(u.net)}">${sg(u.net, 1)}</td></tr>`).join("") || `<tr><td class="l dim">None Yet</td></tr>`}</tbody></table></div></section>
-  <section class="p"><h2>Games</h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Date</th><th class="l">Opp</th><th class="l"></th><th>Score</th><th>Margin</th><th>Record</th></tr></thead>
-    <tbody>${t.games.map((g, i) => `<tr><td class="l dim">${day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
-      <td class="w">${g.pts}-${g.opp_pts}</td><td class="${tone(g.pts - g.opp_pts)}">${sg(g.pts - g.opp_pts, 0)}</td><td class="dim">${running[games.length - 1 - i]}</td></tr>`).join("")}</tbody></table></div></section>
-  </div>`;
+          <div><dt>NET</dt><dd class="${tone(a.net)}">${sg(a.net, 1)} ${rk(a.net_rank)}</dd></div><div><dt>PACE OF</dt><dd>${fx(t.wins, 0)} W</dd></div></dl></section>
+        <section class="p"><h2>Four Factors</h2><div class="scroll"><table class="t">
+          <thead><tr><th class="l"></th><th>Team</th><th></th><th></th><th>Opp</th><th></th><th></th></tr></thead>
+          <tbody>${factor("eFG%", "efg")}${factor("TOV%", "tov")}${factor("ORB%", "orb")}${factor("FT/FGA", "ftr")}</tbody></table></div></section>
+        <section class="p"><h2>Top Contributors <span class="ctl"><a class="tabs" href="#/teams/${t.team}/minutes"><button type="button" tabindex="-1">Minutes</button></a></span></h2><table class="t"><tbody>
+          ${top.map((p) => `<tr data-id="${p.id}"><td class="l w">${esc(p.name)}</td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="big ${tone(p.impact)}">${sg(p.impact)}</td></tr>`).join("")}</tbody></table></section>
+      </div>
+      <div class="stack">
+        <section class="p"><h2>Point Margin</h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
+        <section class="p"><h2>Last 5 <span class="ctl"><a class="tabs" href="#/teams/${t.team}/games"><button type="button" tabindex="-1">All Games</button></a></span></h2><div class="scroll">${gameTable(t.games.slice(0, 5))}</div></section>
+      </div>
+    </div>`;
+    app.querySelectorAll(".stack tbody").forEach(goRow);
+    const margin = games.map((g) => g.pts - g.opp_pts);
+    const avg = margin.map((_, i) => { const xs = margin.slice(Math.max(0, i - 4), i + 1); return xs.reduce((sum, x) => sum + x, 0) / xs.length; });
+    const series = [{ label: "MARGIN", color: "#7d7d7d", values: margin, width: 1 }, { label: "5-GAME AVG", color: "#ffa028", values: avg, width: 2 }];
+    document.getElementById("legend").innerHTML = series.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join("");
+    lineChart(document.getElementById("chart"), { dates: games.map((g) => g.date), seasons: games.map((g) => +g.date.slice(0, 4) + (+g.date.slice(5, 7) >= 8 ? 1 : 0)), teams: games.map((g) => `${g.home ? "vs" : "@"} ${g.opp} ${g.result}`), series });
+    return;
+  }
 
-  goRow(document.querySelector("#rotation tbody"));
-  whatIf(t, teams, query);
-  const margin = games.map((g) => g.pts - g.opp_pts);
-  const avg = margin.map((_, i) => { const xs = margin.slice(Math.max(0, i - 4), i + 1); return xs.reduce((s, x) => s + x, 0) / xs.length; });
-  const series = [{ label: "MARGIN", color: "#7d7d7d", values: margin, width: 1 }, { label: "5-GAME AVG", color: "#ffa028", values: avg, width: 2 }];
-  document.getElementById("legend").innerHTML = series.map((x) => `<span><i style="background:${x.color}"></i>${x.label}</span>`).join("");
-  lineChart(document.getElementById("chart"), { dates: games.map((g) => g.date), seasons: games.map((g) => +g.date.slice(0, 4) + (+g.date.slice(5, 7) >= 8 ? 1 : 0)), teams: games.map((g) => `${g.home ? "vs" : "@"} ${g.opp} ${g.result}`), series });
+  if (tab === "rotation") return rotationTab(t, hero);
+
+  if (tab === "minutes") {
+    const playing = t.rotation.filter((p) => p.min > 0), out = t.rotation.filter((p) => !(p.min > 0));
+    const lastCells = (p) => p.last.map((m) => (m == null ? `<span class="dim">··</span>` : String(Math.round(m)).padStart(2, " "))).join(" ");
+    const rotRow = (p) => {
+      const diff = p.on != null && p.off != null ? p.on - p.off : null;
+      const few = p.on_poss < 150 ? " dim" : ""; // on/off over a handful of possessions is noise
+      return `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a>${p.starts >= 3 ? ` <span class="dim">S</span>` : ""}</td>
+        <td><input class="mi" type="number" inputmode="decimal" min="0" max="48" step="1" data-mi="${p.id}" aria-label="${esc(p.name)} minutes"></td>
+        <td class="l bars amb hide-sm" data-bar="${p.id}"></td>
+        <td class="l pre hide-sm">${lastCells(p)}</td><td class="hide-sm dim">${fx(p.mpg)}</td>
+        <td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="hide-sm ${tone(p.o)}">${sg(p.o)}</td><td class="hide-sm ${tone(p.d)}">${sg(p.d)}</td>
+        <td class="big" data-imp="${p.id}"></td><td class="hide-sm ${few || tone(p.on)}">${sg(p.on, 1)}</td><td class="hide-sm ${few || tone(p.off)}">${sg(p.off, 1)}</td><td class="${few || tone(diff)}">${sg(diff, 1)}</td></tr>`;
+    };
+    app.innerHTML = `${hero}<section class="p"><h2>Minutes ${info("Minutes from the last 5 games (missed = 0). Edit them to try a lineup; everyone else rescales to 240.")}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
+      <p class="whatif" id="whatif"></p><div class="scroll"><table class="t" id="rotation">
+      <thead><tr><th class="l">Player</th><th>Min</th><th class="hide-sm"></th><th class="l hide-sm">Last 5 →</th><th class="hide-sm">Szn</th><th>AvPM</th><th class="hide-sm">Off</th><th class="hide-sm">Def</th>
+        <th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th><th class="hide-sm" title="Team net per 100 possessions with him on the floor">Net On</th><th class="hide-sm" title="Team net per 100 possessions with him off the floor">Net Off</th><th title="Net on minus net off; grey under 150 possessions">On−Off</th></tr></thead>
+      <tbody>${playing.map(rotRow).join("")}${out.length ? `<tr><td class="l dim" colspan="12">Out</td></tr>${out.map(rotRow).join("")}` : ""}</tbody></table></div></section>`;
+    goRow(document.querySelector("#rotation tbody"));
+    whatIf(t, teams, query);
+    return;
+  }
+
+  if (tab === "players") {
+    const players = (await load("players.json")).filter((p) => p.team === t.team);
+    const state = { key: "avpm", desc: true };
+    app.innerHTML = `${hero}<section class="p"><h2>Players <span class="ctl dim">${players.length}</span></h2><div class="scroll"><table class="t" id="board"><thead><tr>
+      ${th("name", "Name", "l")}${th("avpm", "AvPM")}${th("o", "Off")}${th("d", "Def")}${th("box", "Box", "hide-sm")}${th("onoff", "On/Off", "hide-sm")}${th("min", "Min")}${th("gp", "GP")}${th("d30", "30D")}<th class="l hide-sm">Trend</th>
+      </tr></thead><tbody id="rows"></tbody></table></div></section>`;
+    const tbody = document.getElementById("rows");
+    const render = () => {
+      tbody.innerHTML = [...players].sort(by(state.key, state.desc)).map((p) => `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td>
+        <td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td><td class="hide-sm ${tone(p.box)}">${sg(p.box)}</td><td class="hide-sm ${tone(p.onoff)}">${sg(p.onoff)}</td>
+        <td>${fx(p.min)}</td><td class="dim">${p.gp}</td><td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("");
+    };
+    render();
+    sortable(document.getElementById("board"), state, render);
+    goRow(tbody);
+    return;
+  }
+
+  if (tab === "lineups") {
+    app.innerHTML = `${hero}<section class="p"><h2>Lineups ${info("Most-used five-man units, per 100 possessions, garbage time excluded.")}</h2><div class="scroll"><table class="t">
+      <thead><tr><th class="l">Lineup</th><th>Poss</th><th>ORtg</th><th>DRtg</th><th>Net</th><th class="l hide-sm"></th></tr></thead>
+      <tbody>${t.lineups.map((u) => `<tr><td class="l w">${u.ids.map((id, i) => `<a href="#/player/${id}">${esc(surname(u.names[i]))}</a>`).join(" · ")}</td><td>${int(u.poss)}</td><td>${fx(u.ortg)}</td><td>${fx(u.drtg)}</td><td class="big ${tone(u.net)}">${sg(u.net, 1)}</td><td class="l pre hide-sm">${diverge(u.net ?? 0, 40, 10)}</td></tr>`).join("") || `<tr><td class="l dim">None Yet</td></tr>`}</tbody></table></div></section>`;
+    return;
+  }
+
+  if (tab === "games") {
+    app.innerHTML = `${hero}<section class="p"><h2>Games <span class="ctl dim">${r.w}-${r.l} · Home ${r.home} · Away ${r.away}</span></h2><div class="scroll">${gameTable(t.games)}</div></section>`;
+    return;
+  }
+
+  app.innerHTML = `${hero}<section class="p"><h2>Film <span class="ctl"><a class="tabs" href="#/film?team=${t.team}"><button type="button" tabindex="-1">Film Room</button></a></span></h2><div id="film"><p class="msg">LOADING CLIPS…</p></div></section>`;
+  filmGrid(document.getElementById("film"), `/teams/${t.team}/clips`, "NO RECENT CLIPS");
+}
+
+// Clock time for seconds since tip-off: "Q2 6:12", "OT1 2:40".
+const gameClock = (t) => {
+  const ot = t >= 2880, n = ot ? Math.floor((t - 2880) / 300) : Math.min(3, Math.floor(t / 720));
+  const left = ot ? 300 - (t - 2880 - n * 300) : 720 - (t - n * 720);
+  return `${ot ? `OT${n + 1}` : `Q${n + 1}`} ${Math.floor(left / 60)}:${String(Math.round(left % 60)).padStart(2, "0")}`;
+};
+
+// The rotation chart: who was on the floor when, for one game, or how often each player is
+// on the floor in each minute across the season.
+async function rotationTab(t, hero) {
+  const data = await load(`rotations/${t.team}.json`).catch(() => null);
+  if (!data || !data.games.length) { app.innerHTML = `${hero}<p class="msg">NO ROTATION DATA YET</p>`; return; }
+  const state = { view: "game", game: data.games[0].game_id };
+  const label = (g) => `${day(g.date)} ${g.home ? "vs" : "@"} ${g.opp} ${g.result} ${g.pts}-${g.opp_pts}`;
+  app.innerHTML = `${hero}<section class="p"><h2>Rotation <span class="ctl">${tabs("rview", [["game", "Game"], ["season", "Season"]], state.view)}
+    <span class="tabs" id="gpick"><select id="rgame" aria-label="Game">${data.games.map((g) => `<option value="${g.game_id}">${label(g)}</option>`).join("")}</select></span></span></h2>
+    <div class="chart rot" id="rchart"></div></section>`;
+  const el = document.getElementById("rchart");
+  const NAME_W = 190, ROW = 22;
+  const axis = (w, len, top, h) => {
+    const X = (sec) => NAME_W + (sec / len) * (w - NAME_W - 8);
+    let s = "";
+    for (let q = 0; q * 720 < Math.min(len, 2880); q++) s += `<line class="season" x1="${X(q * 720)}" x2="${X(q * 720)}" y1="${top}" y2="${h}"/><text x="${(X(q * 720) + X(Math.min((q + 1) * 720, len))) / 2}" y="${top - 6}" text-anchor="middle">Q${q + 1}</text>`;
+    for (let o = 0; 2880 + o * 300 < len - 1; o++) s += `<line class="season" x1="${X(2880 + o * 300)}" x2="${X(2880 + o * 300)}" y1="${top}" y2="${h}"/><text x="${X(2880 + o * 300 + 150)}" y="${top - 6}" text-anchor="middle">OT${o + 1}</text>`;
+    return { X, s };
+  };
+  const drawGame = () => {
+    const g = data.games.find((x) => x.game_id === state.game);
+    const w = Math.max(560, el.clientWidth - 16), top = 22, h = top + g.players.length * ROW + 6;
+    const len = Math.max(2880, g.length);
+    const { X, s: grid } = axis(w, len, top, h - 6);
+    const maxPm = Math.max(4, ...g.players.flatMap((p) => p.stints.map((x) => Math.abs(x[2]))));
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Rotation chart">${grid}`;
+    g.players.forEach((p, i) => {
+      const y = top + i * ROW;
+      const pm = p.stints.reduce((a, x) => a + x[2], 0);
+      s += `<text class="nm${p.starter ? " st" : ""}" x="4" y="${y + ROW / 2}" dy="0.32em">${esc(surname(p.name))}</text><text x="${NAME_W - 46}" y="${y + ROW / 2}" dy="0.32em" text-anchor="end">${fx(p.min)}</text><text class="${tone(pm)}" x="${NAME_W - 8}" y="${y + ROW / 2}" dy="0.32em" text-anchor="end">${sg(pm, 0)}</text>`;
+      p.stints.forEach(([a, b, m], k) => {
+        const x0 = X(a), x1 = X(b), op = 0.35 + 0.65 * Math.min(1, Math.abs(m) / maxPm);
+        const fill = m > 0 ? "var(--pos)" : m < 0 ? "var(--neg)" : "#7d7d7d";
+        s += `<rect class="stint" data-p="${i}" data-k="${k}" x="${x0}" y="${y + 3}" width="${Math.max(1, x1 - x0 - 1)}" height="${ROW - 6}" fill="${fill}" fill-opacity="${op}"/>`;
+        if (x1 - x0 > 26) s += `<text class="pm" x="${(x0 + x1) / 2}" y="${y + ROW / 2}" dy="0.32em" text-anchor="middle">${sg(m, 0)}</text>`;
+      });
+    });
+    el.innerHTML = s + "</svg>";
+    el.querySelector("svg").addEventListener("pointermove", (e) => {
+      const r = e.target.closest?.("rect.stint");
+      if (!r) return hideTip();
+      const p = g.players[+r.dataset.p], [a, b, m] = p.stints[+r.dataset.k];
+      showTip(`<b>${esc(p.name)}</b><span><i>In</i>${gameClock(a)}</span><span><i>Out</i>${gameClock(b)}</span><span><i>Min</i>${fx((b - a) / 60)}</span><span><i>+/−</i>${sg(m, 0)}</span>`, e);
+    });
+    el.querySelector("svg").addEventListener("pointerleave", hideTip);
+  };
+  const drawSeason = () => {
+    const w = Math.max(560, el.clientWidth - 16), top = 22, h = top + data.usage.length * ROW + 6;
+    const { X, s: grid } = axis(w, 2880, top, h - 6);
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Minutes on the floor by game minute">`;
+    data.usage.forEach((u, i) => {
+      const y = top + i * ROW;
+      s += `<text class="nm" x="4" y="${y + ROW / 2}" dy="0.32em">${esc(surname(u.name))}</text><text x="${NAME_W - 8}" y="${y + ROW / 2}" dy="0.32em" text-anchor="end">${fx(u.mpg)}</text>`;
+      u.share.forEach((v, m) => { if (v > 0) s += `<rect class="cell" data-u="${i}" data-m="${m}" x="${X(m * 60)}" y="${y + 3}" width="${Math.max(1, X(60) - X(0) - 1)}" height="${ROW - 6}" fill="var(--amb)" fill-opacity="${(0.1 + 0.9 * v).toFixed(2)}"/>`; });
+    });
+    el.innerHTML = s + grid + "</svg>";
+    el.querySelector("svg").addEventListener("pointermove", (e) => {
+      const r = e.target.closest?.("rect.cell");
+      if (!r) return hideTip();
+      const u = data.usage[+r.dataset.u], m = +r.dataset.m;
+      showTip(`<b>${esc(u.name)}</b><span><i>${gameClock(m * 60)}</i>${Math.round(u.share[m] * 100)}% Of Games</span>`, e);
+    });
+    el.querySelector("svg").addEventListener("pointerleave", hideTip);
+  };
+  const draw = () => { document.getElementById("gpick").hidden = state.view !== "game"; (state.view === "game" ? drawGame : drawSeason)(); };
+  draw();
+  resizers = [draw];
+  onTabs("rview", (v) => { state.view = v; draw(); });
+  document.getElementById("rgame").addEventListener("change", (e) => { state.game = e.target.value; draw(); });
 }
 
 // What-if minutes on a team page. Players given minutes keep them; everyone else who is
@@ -481,12 +664,11 @@ function whatIf(t, teams, query) {
     $("tnote").innerHTML = set.size ? `<b class="amb">What If</b><br>Was ${sg(t.net)} · #${t.rank} → #${rank}` : "Team Rating";
     show($("to"), set.size ? o : t.o); show($("td"), set.size ? d : t.d);
     $("tproj").textContent = `${Math.round(rec.w)}-${Math.round(rec.l)}`;
-    $("twins").textContent = `${Math.round(rec.wins)} W`;
     $("whatif").innerHTML = set.size ? `<b class="amb">What If</b> <b class="w">${sg(net)}</b> <span class="${tone(net - t.net)}">(${sg(net - t.net)})</span> · #${rank} · ${Math.round(rec.w)}-${Math.round(rec.l)}` : "";
     $("whatif").hidden = !set.size;
     $("reset").disabled = !set.size;
     const q = [...set].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(",");
-    history.replaceState(null, "", `#/teams/${t.team}${q ? `?minutes=${q}` : ""}`);
+    history.replaceState(null, "", `#/teams/${t.team}/minutes${q ? `?minutes=${q}` : ""}`);
   };
   const table = $("rotation");
   table.addEventListener("input", (e) => {
@@ -649,7 +831,7 @@ async function apiView() {
 
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["LEADERS", "#/"], ["TEAMS", "#/teams"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
+const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
 let index = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index) return index;
@@ -700,9 +882,9 @@ addEventListener("keydown", (e) => {
 // -------------------------------------------------------------------- router
 const routes = [
   [/^#?\/?$/, playersView, "players"],
-  [/^#\/player\/(\d+)$/, playerView, "players"],
+  [/^#\/player\/(\d+)(?:\/([a-z]+))?(?:\?(.*))?$/, playerView, "players"],
   [/^#\/teams$/, teamsView, "teams"],
-  [/^#\/teams\/([A-Z]{3})(?:\?(.*))?$/, teamView, "teams"],
+  [/^#\/teams\/([A-Z]{3})(?:\/([a-z]+))?(?:\?(.*))?$/, teamView, "teams"],
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],
   [/^#\/film(?:\?(.*))?$/, filmView, "film"],
@@ -710,18 +892,24 @@ const routes = [
 ];
 async function route() {
   hideTip();
+  resizers = [];
   if (!overlay.hidden) closeClip();
   const hash = location.hash || "#/";
   const [re, view, nav] = routes.find(([r]) => r.test(hash)) || routes[0];
   document.querySelectorAll(".keys a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === nav));
+  // Switching tabs on the same player or team keeps the scroll position.
+  const entity = hash.split("?")[0].split("/").slice(0, 3).join("/");
+  const sameEntity = entity === lastEntity && /^#\/(player|teams)\/\w/.test(hash);
+  lastEntity = entity;
   let keep;
   try {
     keep = await view(...(hash.match(re) || []).slice(1));
   } catch (err) {
     app.innerHTML = `<p class="msg">NOT FOUND · Press / To Search</p>`;
   }
-  if (keep !== "keep-scroll") scrollTo(0, 0);
+  if (keep !== "keep-scroll" && !sameEntity) scrollTo(0, 0);
 }
+let lastEntity = "";
 load("meta.json").then((m) => {
   document.getElementById("thru").textContent = `Thru ${day(m.through)}`;
   const status = document.getElementById("status");
