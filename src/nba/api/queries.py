@@ -7,10 +7,18 @@ come from the Film Room index (``nba.data.clips``).
 
 from __future__ import annotations
 
+import datetime as dt
+import decimal
+import gzip
 import json
+import math
+import re
+import threading
 from dataclasses import dataclass, field
-from pathlib import Path
 
+import duckdb
+
+from nba.data import store
 from nba.data.clips import ClipCatalog, fold
 from nba.data.seasons import parse_season
 from nba.web.teams import what_if
@@ -43,23 +51,30 @@ class NotFound(LookupError):
 
 @dataclass
 class Store:
-    """Reads the published site data, re-reading a file only when it changes."""
+    """Reads the published pages and tables from the database, re-reading a page only
+    after the nightly build swaps in a new one."""
 
-    site_dir: Path
+    db: store.Reader
     clips: ClipCatalog
     _cache: dict = field(default_factory=dict)
 
-    def load(self, name: str):
-        path = Path(self.site_dir) / "data" / name
+    def page_gz(self, name: str) -> bytes:
+        """One page, gzipped JSON."""
         try:
-            mtime = path.stat().st_mtime
-        except FileNotFoundError:
-            raise NotFound(f"{name} has not been published yet") from None
+            body = store.page_bytes(self.db.cursor(), name)
+        except (LookupError, duckdb.CatalogException):
+            body = None
+        if body is None:
+            raise NotFound(f"{name} has not been published yet")
+        return body
+
+    def load(self, name: str):
+        key = (name, self.db.version)
         hit = self._cache.get(name)
-        if hit and hit[0] == mtime:
+        if hit and hit[0] == key:
             return hit[1]
-        value = json.loads(path.read_text())
-        self._cache[name] = (mtime, value)
+        value = json.loads(gzip.decompress(self.page_gz(name)))
+        self._cache[name] = ((name, self.db.version), value)
         return value
 
 
@@ -368,3 +383,89 @@ def search(s: Store, q: str, limit: int = 8) -> dict:
         "teams": team_hits,
         "clips": s.clips.search(q=q, limit=n)["clips"],
     }
+
+
+# ------------------------------------------------------------------------------ SQL
+
+SQL_MAX_ROWS = 10_000
+SQL_TIMEOUT_SECS = 10
+_READ_ONLY = re.compile(r"(?is)^\s*(select|with|from|describe|show|summarize|values|table)\b")
+
+
+def sql(s: Store, q: str = "", limit: int = 1000) -> dict:
+    """Run one read-only query against the database. The connection is read-only and
+    sandboxed (no files, no network); queries stop after ``SQL_TIMEOUT_SECS``."""
+    text = q.strip().rstrip(";").strip()
+    if not text:
+        raise ValueError("q is required, e.g. q=SELECT name, avpm FROM players LIMIT 5")
+    if ";" in text:
+        raise ValueError("one statement at a time")
+    if not _READ_ONLY.match(text):
+        raise ValueError("only reads: SELECT, WITH, FROM, DESCRIBE, SHOW, SUMMARIZE")
+    limit = max(1, min(SQL_MAX_ROWS, int(limit)))
+    try:
+        cur = s.db.cursor()
+    except LookupError as e:
+        raise NotFound(str(e)) from None
+    timer = threading.Timer(SQL_TIMEOUT_SECS, cur.interrupt)
+    timer.start()
+    try:
+        result = cur.execute(text)
+        columns = [d[0] for d in result.description]
+        types = [str(d[1]) for d in result.description]
+        rows = result.fetchmany(limit + 1)
+    except duckdb.InterruptException:
+        raise ValueError(f"the query ran past {SQL_TIMEOUT_SECS}s") from None
+    except duckdb.Error as e:
+        raise ValueError(str(e).splitlines()[0]) from None
+    finally:
+        timer.cancel()
+    return {
+        "columns": columns,
+        "types": types,
+        "rows": [[_plain(v) for v in r] for r in rows[:limit]],
+        "truncated": len(rows) > limit,
+    }
+
+
+def schema(s: Store) -> dict:
+    """Every table and view, with its columns and row count."""
+    try:
+        cur = s.db.cursor()
+    except LookupError as e:
+        raise NotFound(str(e)) from None
+    columns = cur.execute(
+        "SELECT table_name, column_name, data_type FROM information_schema.columns "
+        "ORDER BY table_name, ordinal_position"
+    ).fetchall()
+    kinds = dict(
+        cur.execute("SELECT table_name, table_type FROM information_schema.tables").fetchall()
+    )
+    tables: dict[str, dict] = {}
+    for table, column, kind in columns:
+        t = tables.setdefault(
+            table, {"name": table, "view": kinds.get(table) == "VIEW", "columns": []}
+        )
+        t["columns"].append({"name": column, "type": kind})
+    for t in tables.values():
+        t["rows"] = cur.execute(f'SELECT count(*) FROM "{t["name"]}"').fetchall()[0][0]
+    return {"tables": list(tables.values())}
+
+
+def _plain(v):
+    """A JSON-safe version of one value from DuckDB."""
+    if v is None or isinstance(v, (bool, int, str)):
+        return v
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, (dt.date, dt.datetime, dt.time, dt.timedelta)):
+        return str(v)
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return f"<{len(bytes(v))} bytes>"
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items()}
+    return str(v)

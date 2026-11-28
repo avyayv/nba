@@ -15,11 +15,11 @@ Everything is on [apm.avyayv.com](https://apm.avyayv.com), in a JSON API, and in
 
 ```
 src/nba/
-  data/         collecting and cleaning data       client.py · games.py · seasons.py · clips.py
+  data/         collecting, cleaning, storing       client.py · games.py · seasons.py · store.py · clips.py
   algorithms/   all the math (start here)          stints → rapm → stats → filters → projections → avpm
   pipeline/     the nightly run that wires them    darko.py · history.py
   api/          every read, as JSON                queries.py · server.py
-  web/          JSON + llms.txt for the site       build.py
+  web/          pages and tables for the site      build.py · teams.py
   cli/          the `nba`, `rapm` and `darko` commands
 site/           the front end (plain HTML/CSS/JS)
 deploy/         Docker, nginx and the midnight scheduler
@@ -36,8 +36,9 @@ uv run rapm                                        # current season RAPM, throug
 uv run rapm --season 2025-26 --years 3 --decay 0.6 # three seasons, older ones down-weighted
 uv run darko fit                                   # train the AvPM model (~7 min)
 uv run darko                                       # score everyone as of today (~10 s)
-uv run darko publish                               # ...and write the static site to output/site
+uv run darko publish                               # ...and rebuild data/nba.duckdb and output/site
 uv run nba serve                                   # site + /api on localhost:8080
+uv run nba --db data/nba.duckdb sql "SELECT name, avpm FROM players ORDER BY avpm DESC LIMIT 10"
 ```
 
 ## For Agents: API And CLI
@@ -56,10 +57,12 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/clips`, `/api/clips/{id}` | Film Room search (`q`, `team`, `kind`, `date`, `player`, `sort`); one clip with its video URL |
 | `/api/search` | players, teams and clips at once |
+| `/api/sql` | one read-only SQL query against the database (`q`, `limit`) |
+| `/api/schema` | every table and view, with columns and row counts |
 | `/api/meta`, `/api/method`, `/api/health` | coverage, model and accuracy, liveness |
 
 The `nba` command wraps every endpoint. It talks to apm.avyayv.com by default
-(`--api` or `NBA_API` to change it), reads a local build with `--local output/site`,
+(`--api` or `NBA_API` to change it), reads a local database with `--db data/nba.duckdb`,
 and prints raw JSON with `--json`:
 
 ```sh
@@ -70,6 +73,8 @@ uv run nba team okc
 uv run nba team lal --minutes reaves:34   # what if he came back for 34 a night
 uv run nba rotation lal                   # last game's rotation chart, one column a minute
 uv run nba search wemby
+uv run nba schema                         # the tables you can query
+uv run nba sql "SELECT team, players, poss, net FROM lineups WHERE poss > 150 ORDER BY net DESC"
 uv run nba endpoints
 uv run nba --json get "/api/players?sort=d&limit=3"
 ```
@@ -104,7 +109,7 @@ once from a home connection and copied to the server; they never change:
 
 ```bash
 uv run darko backfill --rate 3        # ~5 hours; safe to stop and rerun
-rsync -az data/nba/stats data/nba/seasons data/nba/parsed hetzner:$R/data/nba/
+rsync -az data/nba/stats data/nba/seasons hetzner:$R/data/nba/   # then a publish there parses them
 ```
 
 The CDN is behind Akamai bot detection, which rejects requests that don't look like
@@ -221,11 +226,25 @@ games since he joined. They are scaled to 240 a game. Projected records add the 
 record to the remaining games played at that strength. The rest of a team page is the
 season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
 
+## Storage
+
+Raw NBA responses stay as files in `data/nba/` (gzipped JSON, one per game, downloaded
+once). Everything built from them is one DuckDB database, `data/nba.duckdb` (about
+450 MB): parsed play-by-play with lineups, box scores, final scores, shifts, on/off
+snapshots, season RAPM, today's ratings, every player's AvPM by game, per-season lines,
+team ratings, rotations and lineups, and the JSON pages the site serves. `nba schema`
+lists it all; `/api/sql` and `nba sql` query it (read-only, sandboxed, 10-second limit).
+
+Only `darko` writes it, once a night (plus the yearly refit). Each run works on a copy
+and swaps it in when it finishes, so the API never sees a half-built database and a
+failed night leaves the last good one. The Film Room's clip index, refreshed every 30
+minutes, is a separate SQLite file (`data/clips.sqlite3`).
+
 ## Website (apm.avyayv.com)
 
-`uv run darko publish` scores today's ratings and writes a static site to
-`output/site/`. The front end (`site/`) is plain HTML, CSS and JS over the JSON in
-`data/`, with the Film Room and API pages reading `/api`. It is styled like a market
+`uv run darko publish` scores today's ratings, writes the site's pages into the
+database and the front end to `output/site/`. The front end (`site/`) is plain HTML,
+CSS and JS over the pages at `/data/` (served from the database) and `/api`. It is styled like a market
 terminal: amber on black, every label in Title Case, keyboard driven (`/` to search,
 `1`–`6` to switch pages, `N`/`P`/`Esc` in the video player).
 
@@ -255,15 +274,16 @@ terminal: amber on black, every label in Title Case, keyboard driven (`/` to sea
 
 `deploy/` runs it on the Hetzner box behind Traefik (`/home/avyay/apm.avyayv.com`):
 
-- `web`: nginx serving `site/current` and proxying `/api`, routed for `apm.avyayv.com`.
-- `api`: `nba serve`, the JSON API. It also refreshes the Film Room from ESPN every 30
-  minutes into `data/clips.sqlite3`.
+- `web`: nginx serving the front end in `site/current` and proxying `/api` and `/data`,
+  routed for `apm.avyayv.com`.
+- `api`: `nba serve`, the JSON API and pages, read from `data/nba.duckdb`. It also
+  refreshes the Film Room from ESPN every 30 minutes into `data/clips.sqlite3`.
 - `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`
   every night at 00:00 Pacific, retrying a failed night up to 4 times, 30 minutes
   apart. Once a year, on October 1, it runs `darko fit` first. If that refit fails,
   the night publishes with the old model and the refit is tried again the next night.
-  Refitting once a year keeps a season's past ratings fixed. NBA data, the model and
-  CSVs live in `data/`.
+  Refitting once a year keeps a season's past ratings fixed. The raw NBA data, the
+  database, the model and CSVs live in `data/`.
 
 Games still in progress at midnight are picked up the next night.
 

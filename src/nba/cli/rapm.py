@@ -11,6 +11,7 @@ import pandas as pd
 
 from nba.algorithms.rapm import REPLACEMENT_ID, fit_rapm
 from nba.algorithms.stints import build_stints
+from nba.data import store
 from nba.data.client import NBAClient
 from nba.data.seasons import FIRST_SEASON, current_season, format_season, load_seasons, parse_season
 
@@ -26,7 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     label = format_season(seasons[0]) + (f" to {format_season(last)}" if len(seasons) > 1 else "")
 
     client = NBAClient(Path(args.cache_dir), requests_per_second=args.rate, offline=args.offline)
-    data = load_seasons(seasons, args.season_type, client)
+    with store.writer(Path(args.db)) as db:  # finished seasons parse once, then load from here
+        client.db = db
+        data = load_seasons(seasons, args.season_type, client)
     for game_id, errors in data.excluded.items():
         log.warning("excluded %s: %s", game_id, "; ".join(errors))
     if data.warnings:
@@ -144,6 +147,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="write every player's rating to this CSV")
     p.add_argument(
         "--cache-dir", default="data/nba", help="where NBA responses are cached (default: data/nba)"
+    )
+    p.add_argument(
+        "--db", default=str(store.DEFAULT_PATH), help="the database (default: %(default)s)"
     )
     p.add_argument(
         "--rate", type=float, default=2.0, help="max requests per second to the NBA (default: 2)"

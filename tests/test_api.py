@@ -9,6 +9,7 @@ from test_teams import season
 from nba.api.queries import Store
 from nba.api.server import ENDPOINTS, dispatch
 from nba.cli.nba import main as nba_cli
+from nba.data import store as store_db
 from nba.data.clips import ClipCatalog
 from nba.web.teams import build_rotations, build_teams
 
@@ -86,7 +87,14 @@ def store(tmp_path):
         _clip("4", "Expired Jokic clip", "2026-11-12", "Dunks", "DEN", "Nikola Jokic", 10,
               expires="2001-01-01T00:00:00Z"),
     ])  # fmt: skip
-    return Store(tmp_path / "site", clips)
+    # Publish those pages into a database, as `darko publish` does, plus one table for SQL.
+    db_path = tmp_path / "nba.duckdb"
+    with store_db.writer(db_path) as conn:
+        store_db.write_pages(conn, {
+            str(f.relative_to(data)): json.loads(f.read_text()) for f in data.rglob("*.json")
+        })  # fmt: skip
+        store_db.replace(conn, "players", pd.DataFrame(players))
+    return Store(store_db.Reader(db_path), clips)
 
 
 def get(store, path, **params):
@@ -163,13 +171,29 @@ def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
     for e in ENDPOINTS:
         path = e.path.format(key="jokic", abbr="DEN", clip_id="1")
         params = {"q": "jok"} if e.path == "/api/search" else {}
+        params = {"q": "SELECT 1"} if e.path == "/api/sql" else params
         assert get(store, path, **params)[0] == 200, e.path
-    local = ["--local", str(store.site_dir), "--clips-db", str(store.clips.path)]
+    local = ["--db", str(store.db.path), "--clips-db", str(store.clips.path)]
     commands = [["players"], ["player", "jokic"], ["movers"], ["distribution"], ["teams"],
                 ["team", "den"], ["team", "den", "--minutes", "3:30"], ["rotation", "den"],
-                ["rotation", "den", "--usage"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
+                ["rotation", "den", "--usage"], ["sql", "SELECT name FROM players"], ["schema"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
                 ["meta"], ["method"], ["endpoints"], ["get", "/api/teams/DEN"]]  # fmt: skip
     for command in commands:
         assert nba_cli([*local, *command]) == 0, command
     assert nba_cli([*local, "player", "nobody-at-all"]) == 1
     assert "Nikola Jokić" in capsys.readouterr().out
+
+
+def test_sql_reads_tables_and_refuses_anything_else(store, tmp_path):
+    rows = get(store, "/api/sql", q="SELECT name FROM players WHERE avpm > 5 ORDER BY avpm DESC")[1]
+    assert rows["columns"] == ["name"] and rows["rows"] == [["Deep Bench"], ["Nikola Jokić"]]
+    assert get(store, "/api/sql", q="SELECT * FROM players", limit=1)[1]["truncated"]
+    secret = tmp_path / "secret.csv"
+    secret.write_text("x\n1\n")
+    for q in ["DROP TABLE players", "SELECT 1; DROP TABLE players",
+              "INSERT INTO players (id) VALUES (9)", f"SELECT * FROM read_csv('{secret}')",
+              "COPY players TO 'out.csv'", "SET enable_external_access = true"]:  # fmt: skip
+        assert get(store, "/api/sql", q=q)[0] == 400, q
+    assert get(store, "/api/sql", q="SELECT count(*) FROM players")[1]["rows"] == [[4]]
+    tables = {t["name"]: t for t in get(store, "/api/schema")[1]["tables"]}
+    assert tables["players"]["rows"] == 4 and "pages" in tables

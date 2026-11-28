@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import functools
+import gzip
 import http.server
 import json
 import logging
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from nba.api import queries as Q
 from nba.data.clips import KIND_NAMES, ClipCatalog
+from nba.data.store import Reader
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +104,16 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         (("game", "game id or date (YYYY-MM-DD); newest by default"),),
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
+    Endpoint(
+        "/api/sql",
+        "Run one read-only SQL query (DuckDB) against every table; see /api/schema.",
+        Q.sql,
+        (
+            ("q", "the query, e.g. SELECT name, avpm FROM players ORDER BY avpm DESC LIMIT 5"),
+            ("limit", f"max rows (default 1000, at most {Q.SQL_MAX_ROWS})"),
+        ),
+    ),
+    Endpoint("/api/schema", "Every table and view, its columns and row count.", Q.schema),
     Endpoint(
         "/api/rapm",
         "Single-season RAPM leaderboard.",
@@ -247,6 +259,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if url.path.startswith("/data/"):
+            self._page(urllib.parse.unquote(url.path.removeprefix("/data/")))
+            return
         if url.path == "/api" or url.path.startswith("/api/"):
             try:
                 status, payload = dispatch(self.store, url.path, urllib.parse.parse_qs(url.query))
@@ -264,13 +279,53 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def _page(self, name: str) -> None:
+        """A page from the database, as /data/<name> (gzipped when the client takes it)."""
+        try:
+            body = self.store.page_gz(name)
+        except Q.NotFound:
+            body = None
+        if body is None:
+            payload = json.dumps({"error": f"no page {name}"}).encode()
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        etag = f'"{abs(hash(self.store.db.version))}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        gzipped = "gzip" in self.headers.get("Accept-Encoding", "")
+        if not gzipped:
+            body = gzip.decompress(body)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if gzipped:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        self.end_headers()
+        self.wfile.write(body)
+
 
 def serve(
-    site_dir: Path, clips_db: Path, host: str = "0.0.0.0", port: int = 8080, sync: bool = True
+    site_dir: Path,
+    db: Path,
+    clips_db: Path,
+    host: str = "0.0.0.0",
+    port: int = 8080,
+    sync: bool = True,
 ):
-    """Serve the API and the static site in ``site_dir``. With ``sync``, refresh the
-    Film Room from ESPN now (if empty) and every 30 minutes."""
-    store = Q.Store(Path(site_dir), ClipCatalog(Path(clips_db)))
+    """Serve the API, the pages at /data/ (both from the database ``db``) and the front
+    end in ``site_dir``. With ``sync``, refresh the Film Room from ESPN now (if empty)
+    and every 30 minutes."""
+    store = Q.Store(Reader(Path(db)), ClipCatalog(Path(clips_db)))
     if sync:
         threading.Thread(target=_sync_loop, args=(store.clips,), daemon=True).start()
     handler = functools.partial(type("H", (Handler,), {"store": store}), directory=str(site_dir))

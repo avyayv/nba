@@ -1,18 +1,19 @@
-"""Write the static site: the front end in ``site/`` plus JSON data for it.
+"""Build the site: pages and published tables into the database, the front end to disk.
 
-data/meta.json         when it was built, coverage, model accuracy
-data/players.json      the leaderboard: every active player's current AvPM and pieces
-data/players/{id}.json one player's AvPM history, projections, seasons and game log
-data/teams.json        every team: rating, record, rotation (see web/teams.py)
-data/teams/{abbr}.json one team's page: rotation, lineups, on/off, four factors, games
-data/rotations/{abbr}.json who was on the floor when, every game this season
-data/rapm.json         season RAPM leaderboards
-llms.txt               how agents can use the API and CLI
+Pages (the database's ``pages`` table, served at /data/<path>):
+meta.json              when it was built, coverage, model accuracy
+players.json           the leaderboard: every active player's current AvPM and pieces
+players/{id}.json      one player's AvPM history, projections, seasons and game log
+teams.json             every team: rating, record, rotation (see web/teams.py)
+teams/{abbr}.json      one team's page: rotation, lineups, on/off, four factors, games
+rotations/{abbr}.json  who was on the floor when, every game this season
+rapm.json              season RAPM leaderboards
+
+On disk: ``site/`` (the app) plus llms.txt, how agents can use the API and CLI.
 """
 
 from __future__ import annotations
 
-import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,7 @@ from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
 from nba.api.server import llms_txt
+from nba.data import store
 from nba.data.games import season_of
 from nba.data.seasons import format_season
 from nba.web.teams import build_rotations, build_teams
@@ -55,21 +57,22 @@ BOX_LOG_COLS = [
 
 def build_site(
     out_dir: Path,
+    db,
     current: pd.DataFrame,
     cells: pd.DataFrame,
     history,
     report: dict,
     model_fitted: str | None = None,
-    rapm_cache: Path | None = None,
 ) -> None:
-    """``rapm_cache``: where finished seasons' RAPM tables are kept, so the nightly
-    build only refits the season in progress."""
+    """Write the site's pages and the published tables to the database ``db`` (a writer
+    connection), and the front end to ``out_dir``. Finished seasons' RAPM is kept in the
+    database, so the nightly build only refits the season in progress."""
     tmp = out_dir.with_name(out_dir.name + ".building")
     if tmp.exists():
         shutil.rmtree(tmp)
     shutil.copytree(STATIC_DIR, tmp)
-    data = tmp / "data"
-    (data / "players").mkdir(parents=True)
+    pages: dict[str, object] = {}
+    seasons_rows = []
 
     as_of = current["as_of"].iloc[0]
     games = cells[~cells["is_today"]]
@@ -84,7 +87,7 @@ def build_site(
     }
     league = {s.name: round(float(rotation[f"proj_{s.name}"].median()), 3) for s in STATS}
 
-    rapm = _season_rapm(history, season, rapm_cache)
+    rapm = _season_rapm(history, season, db)
     rapm_by = {
         (label, r["id"]): r for label, table in rapm.items() for r in table["rows"]
     }  # (season label, player id) -> that season's RAPM row
@@ -115,53 +118,51 @@ def build_site(
                 "spark": [_r(v) for v in series["avpm"].tail(SPARK_GAMES)],
             }
         )
-        _write(
-            data / "players" / f"{int(pid)}.json",
-            _player_page(pid, row, series, box_by_player[pid], percentiles, league, rapm_by),
-        )
+        page = _player_page(pid, row, series, box_by_player[pid], percentiles, league, rapm_by)
+        pages[f"players/{int(pid)}.json"] = page
+        seasons_rows += [{"player_id": int(pid), **x} for x in page["seasons"]]
     players.sort(key=lambda p: -p["avpm"])
-    _write(data / "players.json", players)
+    pages["players.json"] = players
 
     this_season = history.box["season"] == season
     stints = history.stints.table
     results = history.results
     if len(results):
         results = results[results["game_id"].map(season_of) == season]
-    summary, pages = build_teams(
+    summary, team_pages = build_teams(
         current, history.box[this_season], stints[stints["season"] == season], results
     )
-    _write(data / "teams.json", summary)
-    (data / "teams").mkdir()
-    (data / "rotations").mkdir()
+    pages["teams.json"] = summary
     shifts = history.shifts
     if len(shifts):
         shifts = shifts[shifts["game_id"].map(season_of) == season]
     names = history.box.groupby("player_id")["name"].last()
-    for team, page in pages.items():
-        _write(data / "teams" / f"{team}.json", page)
+    for team, page in team_pages.items():
+        pages[f"teams/{team}.json"] = page
         if len(shifts) and len(results):
-            rotations = build_rotations(shifts, results, names, team)
-            _write(data / "rotations" / f"{team}.json", rotations)
-    _write(data / "rapm.json", rapm)
-    _write(
-        data / "meta.json",
-        {
-            "built": datetime.now(UTC).isoformat(timespec="seconds"),
-            "as_of": as_of,
-            "through": through,
-            "season": format_season(season),
-            "games": int(games.loc[games["season"] == season, "game_id"].nunique()),
-            "players": len(players),
-            "league": league,
-            "stats": [
-                {"name": s.name, "label": s.label, "pct": s.is_pct, "per100": s.scale == 100}
-                for s in STATS
-            ],
-            "report": report,
-            "model_fitted": model_fitted,
-        },
-    )
+            pages[f"rotations/{team}.json"] = build_rotations(shifts, results, names, team)
+    pages["rapm.json"] = rapm
+    meta = {
+        "built": datetime.now(UTC).isoformat(timespec="seconds"),
+        "as_of": as_of,
+        "through": through,
+        "season": format_season(season),
+        "games": int(games.loc[games["season"] == season, "game_id"].nunique()),
+        "players": len(players),
+        "league": league,
+        "stats": [
+            {"name": s.name, "label": s.label, "pct": s.is_pct, "per100": s.scale == 100}
+            for s in STATS
+        ],
+        "report": report,
+        "model_fitted": model_fitted,
+    }
+    pages["meta.json"] = meta
     (tmp / "llms.txt").write_text(llms_txt())
+
+    store.write_pages(db, pages)
+    store.write_meta(db, {k: v for k, v in meta.items() if k not in ("stats", "report")})
+    _write_tables(db, current, cells, history, summary, team_pages, seasons_rows)
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -271,49 +272,79 @@ def _seasons(box: pd.DataFrame, played: pd.DataFrame, rapm_by: dict) -> list[dic
     return rows[::-1]
 
 
-def _season_rapm(history, season: int, cache: Path | None) -> dict:
+def _season_rapm(history, season: int, db) -> dict:
     """Single-season RAPM for every season, newest first. Finished seasons never change,
-    so they are fit once and read back from ``cache``."""
+    so they are fit once and read back from the database's ``rapm`` table."""
     table = history.stints.table
     last_team = (  # each player's team at the end of each season
         history.box.sort_values("game_date").groupby(["season", "player_id"])["team"].last()
     )
+    kept = pd.DataFrame()
+    if store.has_table(db, "rapm"):
+        kept = store.read(db, "SELECT * FROM rapm WHERE version = ?", [RAPM_CACHE_VERSION])
     out = {}
     for s in sorted(table["season"].unique(), reverse=True):
-        path = cache / f"{s}_v{RAPM_CACHE_VERSION}.json" if cache else None
-        if s < season and path and path.exists():
-            out[format_season(s)] = json.loads(path.read_text())
+        old = kept[kept["season"] == s] if len(kept) else kept
+        if s < season and len(old):
+            rows = old.sort_values("rank")
+            out[format_season(s)] = {
+                "alpha": _r(rows["alpha"].iloc[0], 0),
+                "rows": rows[["id", "name", "team", "poss", "o", "d", "rapm"]].to_dict("records"),
+            }
             continue
         stints = Stints(table[table["season"] == s].reset_index(drop=True), history.players, 0.0)
         result = fit_rapm(stints)
         r = result.ratings
         r = r[(r["poss_off"] + r["poss_def"]) >= RAPM_MIN_POSS]
-        out[format_season(s)] = {
-            "alpha": _r(result.alpha, 0),
-            "rows": [
-                {
-                    "id": int(pid),
-                    "name": x["name"],
-                    "team": last_team.get((s, pid), x["team"]),
-                    "poss": int(x["poss_off"] + x["poss_def"]),
-                    "o": _r(x["o_rapm"]),
-                    "d": _r(x["d_rapm"]),
-                    "rapm": _r(x["rapm"]),
-                }
-                for pid, x in r.iterrows()
-            ],
-        }
-        if s < season and path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(out[format_season(s)]))
+        rows = [
+            {
+                "id": int(pid),
+                "name": x["name"],
+                "team": last_team.get((s, pid), x["team"]),
+                "poss": int(x["poss_off"] + x["poss_def"]),
+                "o": _r(x["o_rapm"]),
+                "d": _r(x["d_rapm"]),
+                "rapm": _r(x["rapm"]),
+            }
+            for pid, x in r.iterrows()
+        ]
+        out[format_season(s)] = {"alpha": _r(result.alpha, 0), "rows": rows}
+        frame = pd.DataFrame(rows).assign(
+            season=int(s), rank=range(1, len(rows) + 1), alpha=_r(result.alpha, 0),
+            version=RAPM_CACHE_VERSION,
+        )  # fmt: skip
+        store.replace(db, "rapm", frame, "season = ?", [int(s)])
     return out
+
+
+def _write_tables(db, current, cells, history, summary, team_pages, seasons_rows) -> None:
+    """The published tables: what the pages show, in a shape SQL can query."""
+    store.replace(db, "players", current.reset_index())
+    store.replace(db, "ratings", cells.drop(columns=["row"], errors="ignore"))
+    store.replace(db, "player_seasons", pd.DataFrame(seasons_rows))
+    store.replace(db, "stints", history.stints.table)
+    teams = [
+        {**{k: v for k, v in t.items() if k not in ("roster", "proj")},
+         "proj_w": t["proj"]["w"], "proj_l": t["proj"]["l"]}
+        for t in summary
+    ]  # fmt: skip
+    store.replace(db, "teams", pd.DataFrame(teams))
+    rotation = [
+        {"team": team, **{k: v for k, v in r.items() if k != "last"}}
+        for team, page in team_pages.items()
+        for r in page["rotation"]
+    ]
+    store.replace(db, "team_rotation", pd.DataFrame(rotation))
+    lineups = [
+        {"team": team, **{f"p{i + 1}": pid for i, pid in enumerate(u["ids"])},
+         "players": " · ".join(u["names"]), **{k: u[k] for k in ("poss", "ortg", "drtg", "net")}}
+        for team, page in team_pages.items()
+        for u in page["lineups"]
+    ]  # fmt: skip
+    store.replace(db, "lineups", pd.DataFrame(lineups))
 
 
 def _r(value, digits: int = 2):
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return None
     return round(float(value), digits)
-
-
-def _write(path: Path, payload) -> None:
-    path.write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False))

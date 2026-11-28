@@ -16,8 +16,17 @@ from pathlib import Path
 
 import pandas as pd
 
+from nba.data import store
 from nba.data.client import NBAClient
-from nba.data.seasons import FIRST_SEASON, LIVE_FIRST_SEASON, backfill, format_season, parse_season
+from nba.data.seasons import (
+    FIRST_SEASON,
+    LIVE_FIRST_SEASON,
+    backfill,
+    current_season,
+    format_season,
+    parse_season,
+    parser_version,
+)
 from nba.pipeline.darko import fit, fitted_on, update
 from nba.web.build import build_site
 
@@ -28,6 +37,19 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     client = NBAClient(Path(args.cache_dir), requests_per_second=args.rate, offline=args.offline)
+    db_path = Path(args.db)
+    new = not db_path.exists()
+    # Every command works on a copy of the database that replaces it only on success.
+    with store.writer(db_path) as db:
+        client.db = db
+        if new:
+            log.info("new database at %s; importing the file caches", db_path)
+            versions = {s: parser_version(s) for s in range(FIRST_SEASON, current_season() + 1)}
+            store.import_file_caches(db, client.cache_dir, versions)
+        return _run(args, client, db)
+
+
+def _run(args, client: NBAClient, db) -> int:
     model_dir = Path(args.model_dir)
 
     if args.command == "backfill":
@@ -60,16 +82,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "publish":
         report = json.loads((model_dir / "report.json").read_text())
-        build_site(
-            Path(args.site_dir),
-            ratings,
-            cells,
-            history,
-            report,
-            fitted_on(model_dir),
-            rapm_cache=client.cache_dir / "rapm",
-        )
-        log.info("built the site in %s", args.site_dir)
+        build_site(Path(args.site_dir), db, ratings, cells, history, report, fitted_on(model_dir))
+        log.info("built the site: pages in %s, front end in %s", args.db, args.site_dir)
 
     regulars = ratings[ratings["games_this_season"] >= args.min_games]
     view = regulars.head(args.top)[
@@ -128,7 +142,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--model-dir", default="models/darko", help="(default: models/darko)")
     p.add_argument("--out-dir", default="output/darko", help="(default: output/darko)")
     p.add_argument("--site-dir", default="output/site", help="publish: where to write the website")
-    p.add_argument("--cache-dir", default="data/nba", help="(default: data/nba)")
+    p.add_argument("--cache-dir", default="data/nba", help="raw NBA responses (default: data/nba)")
+    p.add_argument(
+        "--db", default=str(store.DEFAULT_PATH), help="the database (default: %(default)s)"
+    )
     p.add_argument("--rate", type=float, default=2.0, help="max requests per second (default: 2)")
     p.add_argument(
         "--offline", action="store_true", help="use only cached games; don't contact the NBA"

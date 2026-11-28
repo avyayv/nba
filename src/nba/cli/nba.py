@@ -1,11 +1,12 @@
 """``nba``: everything the site shows, from a terminal (and for agents).
 
 Each command is one API call. It hits the public API (``--api``, default
-https://apm.avyayv.com) or, with ``--local DIR``, reads a site built by
-``darko publish`` without any server. ``--json`` prints the raw response.
+https://apm.avyayv.com) or, with ``--db data/nba.duckdb``, reads the database
+``darko publish`` builds, without any server. ``--json`` prints the raw response.
 
     nba players --team SAS          nba player wembanyama        nba movers
     nba teams                       nba team OKC                 nba rapm --season 2025-26
+    nba rotation LAL                nba schema                   nba sql "SELECT ..."
     nba clips curry --kind Dunks    nba clip 50469006            nba search jokic
     nba meta | method | endpoints   nba get "/api/players?sort=d&limit=5"
     nba serve                       nba sync-clips
@@ -144,6 +145,19 @@ def _what_if_text(d: dict, w: dict) -> str:
     return f"{head}\n" + table(
         rows, [("name", "Player"), ("min", "Min"), ("impact", "Team Pts")], SIGNED
     )
+
+
+def _sql_text(d: dict) -> str:
+    def cell(v) -> str:
+        if v is None:
+            return "–"
+        if isinstance(v, float):
+            return f"{v:.3f}".rstrip("0").rstrip(".") if abs(v) < 1000 else f"{v:,.0f}"
+        return str(v)
+
+    rows = [{c: cell(v) for c, v in zip(d["columns"], r, strict=True)} for r in d["rows"]]
+    out = table(rows, [(c, c) for c in d["columns"]])
+    return out + ("\n(more rows: raise --limit)" if d["truncated"] else "")
 
 
 def _rotation_text(d: dict, usage: bool) -> str:
@@ -329,6 +343,22 @@ def _commands() -> dict:
             lambda a: (f"/api/teams/{a.abbr.upper()}/rotations", {"game": a.game}),
             lambda d, a: _rotation_text(d, a.usage),
         ),
+        "sql": (
+            "one read-only SQL query against the database (see `nba schema`)",
+            lambda p: (p.add_argument("query"), p.add_argument("--limit", type=int, default=50)),
+            lambda a: ("/api/sql", {"q": a.query, "limit": a.limit}),
+            lambda d, a: _sql_text(d),
+        ),
+        "schema": (
+            "every table and view in the database",
+            lambda p: None,
+            lambda a: ("/api/schema", {}),
+            lambda d, a: "\n".join(
+                f"{t['name']}{' (view)' if t['view'] else ''}  {t['rows']:,} rows\n  "
+                + ", ".join(c["name"] for c in t["columns"])
+                for t in d["tables"]
+            ),
+        ),
         "rapm": (
             "single-season RAPM",
             lambda p: (p.add_argument("--season"), p.add_argument("-q", "--query"), page(p)),
@@ -482,12 +512,13 @@ def _show_player(d: dict, a) -> str:
 
 def fetch(args, path: str, params: dict) -> tuple[int, dict]:
     params = {k: v for k, v in params.items() if v not in (None, "")}
-    if args.local:
+    if args.db:
         from nba.api.queries import Store
         from nba.api.server import dispatch
         from nba.data.clips import ClipCatalog
+        from nba.data.store import Reader
 
-        store = Store(Path(args.local), ClipCatalog(Path(args.clips_db)))
+        store = Store(Reader(Path(args.db)), ClipCatalog(Path(args.clips_db)))
         return dispatch(store, path, {k: [str(v)] for k, v in params.items()})
     url = args.api.rstrip("/") + path + ("?" + urllib.parse.urlencode(params) if params else "")
     request = urllib.request.Request(
@@ -509,10 +540,10 @@ def main(argv: list[str] | None = None) -> int:
         "--api", default=DEFAULT_API, help=f"API base URL (default {DEFAULT_API}, env NBA_API)"
     )
     parser.add_argument(
-        "--local", metavar="SITE_DIR", help="read a locally built site instead of the API"
+        "--db", metavar="PATH", help="read a local database (data/nba.duckdb) instead of the API"
     )
     parser.add_argument(
-        "--clips-db", default="data/clips.sqlite3", help="Film Room index for --local and serve"
+        "--clips-db", default="data/clips.sqlite3", help="Film Room index for --db and serve"
     )
     parser.add_argument("--json", action="store_true", help="print the raw JSON response")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -522,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("path")
     s = sub.add_parser("serve", help="serve the site and /api locally")
     s.add_argument("--site-dir", default="output/site")
+    s.add_argument("--db", dest="serve_db", default="data/nba.duckdb", help="the database")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
     s.add_argument("--no-sync", action="store_true", help="don't refresh clips from ESPN")
@@ -533,7 +565,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         from nba.api.server import serve
 
-        serve(Path(args.site_dir), Path(args.clips_db), args.host, args.port, sync=not args.no_sync)
+        serve(
+            Path(args.site_dir),
+            Path(args.serve_db),
+            Path(args.clips_db),
+            args.host,
+            args.port,
+            sync=not args.no_sync,
+        )
         return 0
     if args.command == "sync-clips":
         from nba.data.clips import ClipCatalog

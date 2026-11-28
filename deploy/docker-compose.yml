@@ -1,5 +1,6 @@
-# apm.avyayv.com: nginx serves the site and proxies /api; the api serves JSON and keeps the
-# Film Room clip index fresh; the worker rebuilds the ratings every night.
+# apm.avyayv.com: nginx serves the front end and proxies /api and /data to the api, which
+# reads the database (data/nba.duckdb) and keeps the Film Room clip index fresh; the
+# worker rebuilds the database every night.
 services:
   web:
     image: nginx:1.27-alpine
@@ -25,7 +26,7 @@ services:
     image: apm-avyayv-com-app
     container_name: apm-avyayv-com-api
     restart: unless-stopped
-    command: ["nba", "--clips-db", "/data/clips.sqlite3", "serve", "--site-dir", "/site/current", "--host", "0.0.0.0", "--port", "8080"]
+    command: ["nba", "--clips-db", "/data/clips.sqlite3", "serve", "--site-dir", "/site/current", "--db", "/data/nba.duckdb", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
       - ./data:/data
       - ./site:/site:ro

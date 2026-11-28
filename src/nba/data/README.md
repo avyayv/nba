@@ -7,7 +7,8 @@ Everything between the NBA's feeds and a clean table of possessions and player-g
 | [`client.py`](client.py) | Fetches the schedule, box scores and play-by-play from `cdn.nba.com`, and older games from `stats.nba.com` |
 | [`games.py`](games.py) | Turns one game's raw feed into events with both lineups, possession credit, points and garbage-time flags |
 | [`legacy.py`](legacy.py) | Rebuilds a pre-2020-21 game from stats.nba.com into the live feed's shape |
-| [`seasons.py`](seasons.py) | Lists a season's games, parses them, drops broken ones, and caches finished seasons as parquet |
+| [`seasons.py`](seasons.py) | Lists a season's games, parses them, drops broken ones, and keeps finished seasons in the database |
+| [`store.py`](store.py) | The DuckDB database: tables, the copy-and-swap writer, the sandboxed reader |
 | [`clips.py`](clips.py) | The Film Room: indexes recent ESPN video clips (metadata only) into SQLite and searches them |
 
 ## client.py
