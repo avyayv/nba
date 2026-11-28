@@ -3,7 +3,8 @@
 data/meta.json         when it was built, coverage, model accuracy
 data/players.json      the leaderboard: every active player's current AvPM and pieces
 data/players/{id}.json one player's AvPM history, projections and recent games
-data/teams.json        team ratings from roster AvPM and projected minutes
+data/teams.json        every team: rating, record, rotation (see web/teams.py)
+data/teams/{abbr}.json one team's page: rotation, lineups, on/off, four factors, games
 data/rapm.json         season RAPM leaderboards
 llms.txt               how agents can use the API and CLI
 """
@@ -22,11 +23,11 @@ from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
 from nba.api.server import llms_txt
+from nba.data.games import season_of
 from nba.data.seasons import format_season
+from nba.web.teams import build_teams
 
 STATIC_DIR = Path(__file__).resolve().parents[3] / "site"
-WINS_PER_POINT = 2.7  # DARKO: each point of team rating is worth about 2.7 wins
-TEAM_MINUTES = 240
 ROTATION_MINUTES = 12  # projected minutes to count as a rotation player for percentiles
 SPARK_GAMES = 40
 GAME_LOG = 25
@@ -117,7 +118,18 @@ def build_site(
     players.sort(key=lambda p: -p["avpm"])
     _write(data / "players.json", players)
 
-    _write(data / "teams.json", _teams(current))
+    this_season = history.box["season"] == season
+    stints = history.stints.table
+    results = history.results
+    if len(results):
+        results = results[results["game_id"].map(season_of) == season]
+    summary, pages = build_teams(
+        current, history.box[this_season], stints[stints["season"] == season], results
+    )
+    _write(data / "teams.json", summary)
+    (data / "teams").mkdir()
+    for team, page in pages.items():
+        _write(data / "teams" / f"{team}.json", page)
     _write(data / "rapm.json", _season_rapm(history, season, rapm_cache))
     _write(
         data / "meta.json",
@@ -200,46 +212,6 @@ def _player_page(
             for g in log.itertuples()
         ][::-1],
     }
-
-
-def _teams(current: pd.DataFrame) -> list[dict]:
-    roster = current[current["games_this_season"] > 0]
-    teams = []
-    for team, group in roster.groupby("team"):
-        group = group.sort_values("proj_minutes", ascending=False)
-        minutes = group["proj_minutes"].clip(lower=0)
-        share = minutes * (TEAM_MINUTES / minutes.sum())
-        o = float((group["o_avpm"] * share / 48).sum())
-        d = float((group["d_avpm"] * share / 48).sum())
-        teams.append(
-            {
-                "team": team,
-                "o": _r(o),
-                "d": _r(d),
-                "net": _r(o + d),
-                "wins": _r(min(max(41 + WINS_PER_POINT * (o + d), 0), 82), 1),
-                "roster": [
-                    {
-                        "id": int(pid),
-                        "name": r["name"],
-                        "min": _r(m, 1),
-                        "avpm": _r(r["avpm"]),
-                        "impact": _r(r["avpm"] * m / 48),
-                    }
-                    for (pid, r), m in zip(group.iterrows(), share, strict=True)
-                ],
-            }
-        )
-    # Rotation players are better than the minutes-weighted average player, so raw sums
-    # run positive; the league as a whole is zero-sum, so centre on the average team.
-    mean_o = np.mean([t["o"] for t in teams])
-    mean_d = np.mean([t["d"] for t in teams])
-    for t in teams:
-        t["o"] = _r(t["o"] - mean_o)
-        t["d"] = _r(t["d"] - mean_d)
-        t["net"] = _r(t["o"] + t["d"])
-        t["wins"] = _r(min(max(41 + WINS_PER_POINT * t["net"], 0), 82), 1)
-    return sorted(teams, key=lambda t: -t["net"])
 
 
 def _season_rapm(history, season: int, cache: Path | None) -> dict:

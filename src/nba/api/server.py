@@ -81,9 +81,17 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/movers", "Biggest 30-day AvPM risers and fallers.", Q.movers, (("limit", "per side"),)
     ),
     Endpoint("/api/distribution", "Rotation players per point of AvPM.", Q.distribution),
-    Endpoint("/api/teams", "Team net ratings from roster AvPM and projected minutes.", Q.teams),
     Endpoint(
-        "/api/teams/{abbr}", "One team with its roster and each player's contribution.", Q.team
+        "/api/teams",
+        "Team ratings (roster AvPM weighted by last-5-game minutes), records, projections.",
+        Q.teams,
+    ),
+    Endpoint(
+        "/api/teams/{abbr}",
+        "One team: rotation and each player's contribution and on/off, top lineups, "
+        "four factors with league ranks, game log.",
+        Q.team,
+        (("minutes", "what-if: player:minutes pairs by id or name, e.g. reaves:34,looney:0"),),
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
     Endpoint(

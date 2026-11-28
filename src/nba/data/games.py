@@ -63,6 +63,7 @@ class ParsedGame:
     box: pd.DataFrame = field(default_factory=pd.DataFrame)  # one row per player who played
     errors: list[str] = field(default_factory=list)  # game unusable
     warnings: list[str] = field(default_factory=list)  # usable, but worth knowing
+    final: tuple[int, int] = (0, 0)  # (home, away) points, from the box score
 
     @property
     def usable(self) -> bool:
@@ -92,6 +93,7 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
         season_type=season_type_of(game_id),
         game_date=game["gameEt"][:10],
         home=teams["home"]["teamTricode"],
+        final=(int(teams["home"]["score"]), int(teams["away"]["score"])),
         away=teams["away"]["teamTricode"],
         events=pd.DataFrame(),
         players=pd.DataFrame(
