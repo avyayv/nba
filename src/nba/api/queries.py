@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nba.data.clips import ClipCatalog, fold
+from nba.web.teams import what_if
 
 TEAM_NAMES = {
     "ATL": "Atlanta Hawks", "BOS": "Boston Celtics", "BKN": "Brooklyn Nets",
@@ -111,6 +112,9 @@ def method(s: Store) -> dict:
         "filter, tuned on next-game error and blended by whichever wins on a held-out season.",
         "data": "NBA play-by-play and box scores since 2003-04 (regular season): the live "
         "feed from 2020-21, stats.nba.com before that. Rebuilt nightly at 00:00 PT.",
+        "teams": "Team rating: player AvPM weighted by each player's minutes over the team's "
+        "last 5 games (a missed game counts 0), scaled to 240 a game, centred on the average "
+        "team. About 2.7 wins per point over a season.",
         "refit": "The model is refit once a year, on October 1. Within a season, past ratings "
         "don't change; a refit can shift the whole history once.",
         "model_fitted": s.load("meta.json").get("model_fitted"),
@@ -202,22 +206,60 @@ def distribution(s: Store) -> dict:
     return {"players": len(rank), "bins": [{"from": b, "count": c} for b, c in bins.items()]}
 
 
+TEAM_FIELDS = ("net", "o", "d", "wins", "proj", "w", "l", "last10", "streak", "actual_net")
+
+
 def teams(s: Store) -> dict:
     rows = [
         {"rank": i + 1, "team": t["team"], "name": TEAM_NAMES.get(t["team"], t["team"]),
-         **{k: t[k] for k in ("net", "o", "d", "wins")}}
+         **{k: t.get(k) for k in TEAM_FIELDS}}
         for i, t in enumerate(s.load("teams.json"))
     ]  # fmt: skip
     return {"rows": rows}
 
 
-def team(s: Store, abbr: str) -> dict:
+def team(s: Store, abbr: str, minutes: str = "") -> dict:
+    """The team's full page (rotation, lineups, on/off, four factors, games), or for a
+    site built before team pages existed, its summary row.
+
+    ``minutes`` ("reaves:34,looney:0", players by id or name) adds ``what_if``: the
+    rating with those minutes set and the rest of the rotation rescaled to 240."""
     abbr = abbr.upper()
     all_teams = s.load("teams.json")
     for i, t in enumerate(all_teams):
         if t["team"] == abbr:
-            return {"rank": i + 1, "name": TEAM_NAMES.get(abbr, abbr), **t}
+            try:
+                page = s.load(f"teams/{abbr}.json")
+            except NotFound:
+                page = t
+            out = {**page, "rank": i + 1, "name": TEAM_NAMES.get(abbr, abbr)}
+            if minutes:
+                if "rotation" not in page:
+                    raise ValueError("this build has no rotation to edit")
+                others = [x["net"] for x in all_teams if x["team"] != abbr]
+                out["what_if"] = what_if(page, _parse_minutes(page["rotation"], minutes), others)
+            return out
     raise NotFound(f"no team {abbr!r}", sorted(t["team"] for t in all_teams))
+
+
+def _parse_minutes(rotation: list[dict], spec: str) -> dict[int, float]:
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        key, sep, value = part.rpartition(":")
+        try:
+            minutes = float(value)
+        except ValueError:
+            minutes = None
+        if not sep or minutes is None:
+            raise ValueError(f"minutes takes player:minutes pairs, e.g. reaves:34 (got {part!r})")
+        hits = [r for r in rotation if str(r["id"]) == key.strip()] or [
+            r for r in rotation if fold(key.strip()) in fold(r["name"])
+        ]
+        if len(hits) != 1:
+            names = [r["name"] for r in hits] or [r["name"] for r in rotation]
+            raise ValueError(f"{key!r} matches {len(hits)} players on this roster: {names}")
+        out[hits[0]["id"]] = minutes
+    return out
 
 
 def rapm(

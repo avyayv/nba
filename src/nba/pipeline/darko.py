@@ -21,7 +21,7 @@ import logging
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -48,7 +48,13 @@ from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STAT_BY_NAME, STATS, observations
 from nba.algorithms.stints import Stints, build_stints
 from nba.data.client import NBAClient
-from nba.data.seasons import FIRST_SEASON, current_season, format_season, load_seasons
+from nba.data.seasons import (
+    FIRST_SEASON,
+    concat_results,
+    current_season,
+    format_season,
+    load_seasons,
+)
 from nba.pipeline.history import compute_history
 
 log = logging.getLogger(__name__)
@@ -61,6 +67,8 @@ ACTIVE_DAYS = 365  # players listed by `update`: played within this many days
 class History:
     box: pd.DataFrame  # every player-game since FIRST_SEASON
     stints: Stints  # every stint since FIRST_SEASON (garbage time excluded)
+    # final scores of every game, excluded ones too (seasons parsed since this was kept)
+    results: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def players(self) -> pd.DataFrame:
@@ -68,7 +76,7 @@ class History:
 
 
 def load_history(client: NBAClient, since: int = FIRST_SEASON) -> History:
-    boxes, tables, dropped = [], [], 0.0
+    boxes, tables, results, dropped = [], [], [], 0.0
     for season in range(since, current_season() + 1):
         data = load_seasons([season], "regular", client)
         for game_id, errors in data.excluded.items():
@@ -76,12 +84,17 @@ def load_history(client: NBAClient, since: int = FIRST_SEASON) -> History:
         stints = build_stints(data.events, data.players)
         boxes.append(data.box)
         tables.append(stints.table)
+        results.append(data.results)
         dropped += stints.dropped_points
         log.info("%s: %d games", format_season(season), data.n_games)
     box = pd.concat(boxes, ignore_index=True)
     latest = box.sort_values("game_date").groupby("player_id")
     players = pd.DataFrame({"name": latest["name"].last(), "team": latest["team"].last()})
-    return History(box=box, stints=Stints(pd.concat(tables, ignore_index=True), players, dropped))
+    return History(
+        box=box,
+        stints=Stints(pd.concat(tables, ignore_index=True), players, dropped),
+        results=concat_results(results),
+    )
 
 
 # ---------------------------------------------------------------------------- fit

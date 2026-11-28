@@ -51,7 +51,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/players/{id or name}` | ratings, history, projected box score, game log |
 | `/api/players/{key}/clips` | that player's clips |
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
-| `/api/teams`, `/api/teams/{abbr}` | net ratings; one roster with each player's share |
+| `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
 | `/api/clips`, `/api/clips/{id}` | Film Room search (`q`, `team`, `kind`, `date`, `player`, `sort`); one clip with its video URL |
 | `/api/search` | players, teams and clips at once |
@@ -66,6 +66,7 @@ uv run nba players --team SAS --limit 5
 uv run nba player jokic
 uv run nba clips curry --kind Three-Pointers
 uv run nba team okc
+uv run nba team lal --minutes reaves:34   # what if he came back for 34 a night
 uv run nba search wemby
 uv run nba endpoints
 uv run nba --json get "/api/players?sort=d&limit=3"
@@ -208,6 +209,16 @@ Not reproduced:
 - Career totals start in 2003-04. Players who debuted earlier (a handful still
   active then, none now) have their first seasons undercounted.
 
+### Team ratings
+
+A team's rating is its players' AvPM weighted by the minutes each plays, centred so the
+average team is zero, and worth about 2.7 wins per point over a season. The minutes come
+from the team's last five games, a missed game counting as zero, so the rating follows
+the rotation in use now: an injured starter drops out, a new arrival counts from the
+games since he joined. They are scaled to 240 a game. Projected records add the current
+record to the remaining games played at that strength. The rest of a team page is the
+season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
+
 ## Website (apm.avyayv.com)
 
 `uv run darko publish` scores today's ratings and writes a static site to
@@ -220,7 +231,12 @@ terminal: amber on black, every label in Title Case, keyboard driven (`/` to sea
   distribution and top teams.
 - **Player pages:** AvPM history (overall, offense/defense, box vs on/off), box/on-off
   weights, projected box score with percentiles, and the game log.
-- **Teams:** net ratings with expandable rosters.
+- **Teams:** every team's rating, record, projected record and actual net rating. Each
+  team has a page with its rotation (minutes, last five games, AvPM, contribution,
+  on/off), four factors with league ranks, point margin over the season, its most-used
+  lineups and the game log. The minutes are editable: type a player's minutes (or
+  "Bring Back" someone who's out) and the rating, rank and projected record update,
+  with the rest of the rotation rescaled to 240. The link keeps the edited lineup.
 - **RAPM:** season leaderboards.
 - **Method:** the model in brief, plus projection accuracy.
 - **Film:** the clip grid with search and filters; clips play in an overlay straight

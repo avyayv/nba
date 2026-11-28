@@ -49,6 +49,9 @@ LEGACY_PARSER_VERSION = 2  # the same, for seasons rebuilt from stats.nba.com (l
 NEVER_PLAYED = {"0021201214"}
 
 
+RESULT_COLUMNS = ["game_id", "game_date", "home", "away", "home_pts", "away_pts"]
+
+
 @dataclass
 class SeasonData:
     events: pd.DataFrame  # one row per action: lineups, points, possession credit
@@ -56,6 +59,9 @@ class SeasonData:
     players: pd.DataFrame  # player_id -> name, team (most recent), games
     excluded: dict[str, list[str]] = field(default_factory=dict)  # game_id -> errors
     warnings: dict[str, list[str]] = field(default_factory=dict)  # game_id -> warnings
+    # Every game's final score, excluded games included: game_id, game_date, home, away,
+    # home_pts, away_pts. Empty for seasons cached before it was kept.
+    results: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=RESULT_COLUMNS))
 
     @property
     def n_games(self) -> int:
@@ -106,7 +112,13 @@ def load_seasons(seasons: Iterable[int], season_type: str, client: NBAClient) ->
         players=_player_table(box),
         excluded={k: v for p in parts for k, v in p.excluded.items()},
         warnings={k: v for p in parts for k, v in p.warnings.items()},
+        results=concat_results([p.results for p in parts]),
     )
+
+
+def concat_results(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    parts = [p for p in parts if len(p)]
+    return pd.concat(parts, ignore_index=True) if parts else _results([])
 
 
 def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData | None:
@@ -119,20 +131,23 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
     cache = client.cache_dir / "parsed" / f"{season_type}_{season}_v{version}"
     if finished and (cache / "report.json").exists():
         report = json.loads((cache / "report.json").read_text())
+        results = cache / "results.parquet"
         return SeasonData(
             events=pd.read_parquet(cache / "events.parquet"),
             box=pd.read_parquet(cache / "box.parquet"),
             players=pd.DataFrame(),
             excluded=report["excluded"],
             warnings=report["warnings"],
+            results=pd.read_parquet(results) if results.exists() else _results([]),
         )
 
-    events, box, excluded, warnings = [], [], {}, {}
+    events, box, excluded, warnings, games = [], [], {}, {}, []
     complete = True
     for game_id, game in _games(season, season_type, client):
         if game is None:
             complete = False
             continue
+        games.append(game)
         if not game.usable:
             excluded[game_id] = game.errors
             continue
@@ -149,6 +164,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         players=pd.DataFrame(),
         excluded=excluded,
         warnings=warnings,
+        results=_results(games),
     )
     # An offline or partial load may be missing games, so it never stands in for the
     # full season.
@@ -156,6 +172,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         cache.mkdir(parents=True, exist_ok=True)
         data.events.to_parquet(cache / "events.parquet")
         data.box.to_parquet(cache / "box.parquet")
+        data.results.to_parquet(cache / "results.parquet")
         (cache / "report.json").write_text(json.dumps({"excluded": excluded, "warnings": warnings}))
     return data
 
@@ -198,6 +215,11 @@ def backfill(client: NBAClient, seasons: Iterable[int], pause: float = 300.0) ->
         }
         log.info("%s: %s", format_season(season), summary[season])
     return summary
+
+
+def _results(games: list[ParsedGame]) -> pd.DataFrame:
+    rows = [(g.game_id, g.game_date, g.home, g.away, *g.final) for g in games]
+    return pd.DataFrame(rows, columns=RESULT_COLUMNS)
 
 
 def _try_download(client: NBAClient):

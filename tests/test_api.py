@@ -3,11 +3,13 @@
 import json
 
 import pytest
+from test_teams import season
 
 from nba.api.queries import Store
 from nba.api.server import ENDPOINTS, dispatch
 from nba.cli.nba import main as nba_cli
 from nba.data.clips import ClipCatalog
+from nba.web.teams import build_teams
 
 
 def _player(pid, name, team, avpm, gp=10, minutes=30.0):
@@ -55,6 +57,8 @@ def store(tmp_path):
         {"team": "DEN", "o": 2.0, "d": 1.0, "net": 3.0, "wins": 49.0, "roster": roster},
         {"team": "OKC", "o": 1.0, "d": 1.0, "net": 2.0, "wins": 46.0, "roster": []},
     ]))  # fmt: skip
+    (data / "teams").mkdir()
+    (data / "teams" / "DEN.json").write_text(json.dumps(build_teams(*season())[1]["AAA"]))
     rows = [
         {"id": 2, "name": "Jalen Williams", "team": "OKC", "poss": 900, "o": 1, "d": 1, "rapm": 2}
     ]
@@ -105,6 +109,8 @@ def test_untrusted_input_is_literal_and_bad_requests_are_client_errors(store):
         assert get(store, path, **params)[0] == 400
     assert get(store, "/api/clips/nope")[0] == 404
     assert get(store, "/api/teams/XYZ")[0] == 404
+    assert get(store, "/api/teams/DEN", minutes="reaves")[0] == 400  # no minutes given
+    assert get(store, "/api/teams/DEN", minutes="nobody:30")[0] == 400
     assert get(store, "/api/nothing")[0] == 404
 
 
@@ -115,6 +121,12 @@ def test_players_by_id_or_name_and_ambiguous_names_list_candidates(store):
     assert get(store, "/api/players/2")[1]["name"] == "Jalen Williams"
     status, err = get(store, "/api/players/williams")
     assert status == 404 and {m["id"] for m in err["matches"]} == {2, 3}
+
+
+def test_team_what_if_finds_players_by_name(store):
+    status, page = get(store, "/api/teams/DEN", minutes="player 3:30")
+    assert status == 200 and page["what_if"]["change"] > 0
+    assert {r["id"]: r["min"] for r in page["what_if"]["rotation"]}[3] == 30
 
 
 def test_leaderboard_scope_filters_and_sorting(store):
@@ -133,7 +145,7 @@ def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
         assert get(store, path, **params)[0] == 200, e.path
     local = ["--local", str(store.site_dir), "--clips-db", str(store.clips.path)]
     commands = [["players"], ["player", "jokic"], ["movers"], ["distribution"], ["teams"],
-                ["team", "den"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
+                ["team", "den"], ["team", "den", "--minutes", "3:30"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
                 ["meta"], ["method"], ["endpoints"], ["get", "/api/teams/DEN"]]  # fmt: skip
     for command in commands:
         assert nba_cli([*local, *command]) == 0, command

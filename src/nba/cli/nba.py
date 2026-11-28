@@ -63,6 +63,89 @@ def _numberish(s: str) -> bool:
 SIGNED = {k: sg for k in ("avpm", "o", "d", "box", "onoff", "d30", "net", "rapm", "impact")}
 
 
+# --------------------------------------------------------------------- teams
+
+
+def _record(t: dict) -> str:
+    return "–" if t.get("w") is None else f"{t['w']}-{t['l']}"
+
+
+def _projected(proj: dict | None) -> str:
+    return "–" if not proj else f"{proj['w']:.0f}-{proj['l']:.0f}"
+
+
+def _teams_text(d: dict) -> str:
+    rows = [{**r, "rec": _record(r), "pace": _projected(r.get("proj"))} for r in d["rows"]]
+    cols = [("rank", "#"), ("team", "Tm"), ("name", "Name"), ("net", "Net"), ("o", "Off"),
+            ("d", "Def"), ("rec", "W-L"), ("pace", "Proj"), ("last10", "L10"),
+            ("streak", "Strk"), ("actual_net", "Act Net")]  # fmt: skip
+    return table(rows, cols, {**SIGNED, "actual_net": lambda v: sg(v, 1)})
+
+
+def _team_text(d: dict) -> str:
+    rec = d.get("record") or {}
+    head = f"{d['name']}  #{d['rank']}  Net {sg(d['net'])}  Off {sg(d['o'])}  Def {sg(d['d'])}"
+    if "rotation" not in d:  # a site built before team pages
+        rows, cols = d["roster"], [("name", "Player"), ("min", "Min"), ("avpm", "AvPM"),
+                                   ("impact", "Team Pts")]  # fmt: skip
+        return f"{head}\n\n" + table(rows, cols, SIGNED)
+    proj = d["proj"]
+    out = [
+        head,
+        f"Record {rec['w']}-{rec['l']} (home {rec['home']}, away {rec['away']}, last 10 "
+        f"{rec['last10']}, {rec['streak']})  Projected {_projected(proj)}",
+    ]
+    a = d.get("actual") or {}
+    if a:
+        out.append(
+            f"Actual  ORtg {a['ortg']} (#{a['ortg_rank']})  DRtg {a['drtg']} (#{a['drtg_rank']})"
+            f"  Net {sg(a['net'], 1)} (#{a['net_rank']})  Pace {a['pace']}"
+        )
+        pct = lambda v: f"{100 * v:.1f}%"  # noqa: E731
+        factors = [
+            {"side": side, **{k: f"{pct(a[p + k])} #{a[p + k + '_rank']}" for k in
+                              ("efg", "tov", "orb", "ftr")}}
+            for side, p in (("Team", ""), ("Opponent", "opp_"))
+        ]  # fmt: skip
+        out += ["", "Four factors", table(factors, [("side", ""), ("efg", "eFG%"),
+                ("tov", "TOV%"), ("orb", "ORB%"), ("ftr", "FT/FGA")])]  # fmt: skip
+    rotation = [
+        {**r, "last5": " ".join("--" if m is None else f"{m:.0f}" for m in r["last"])}
+        for r in d["rotation"]
+    ]
+    cols = [("name", "Player"), ("min", "Min"), ("last5", "Last 5 (old→new)"),
+            ("starts", "GS"), ("avpm", "AvPM"), ("impact", "Team Pts"), ("on", "On"),
+            ("off", "Off")]  # fmt: skip
+    one = {"on": lambda v: sg(v, 1), "off": lambda v: sg(v, 1)}
+    out += ["", "Rotation (minutes from the last 5 games)", table(rotation, cols,
+            {**SIGNED, **one})]  # fmt: skip
+    if d["lineups"]:
+        units = [{**u, "unit": ", ".join(n.split()[-1] for n in u["names"])} for u in d["lineups"]]
+        cols = [("unit", "Lineup"), ("poss", "Poss"), ("ortg", "ORtg"), ("drtg", "DRtg"),
+                ("net", "Net")]  # fmt: skip
+        out += ["", "Top lineups", table(units, cols, {"net": lambda v: sg(v, 1)})]
+    games = [
+        {**g, "where": "vs" if g["home"] else "@", "score": f"{g['pts']}-{g['opp_pts']}"}
+        for g in d["games"][:10]
+    ]
+    out += ["", "Last 10 games", table(games, [("date", "Date"), ("where", ""), ("opp", "Opp"),
+            ("result", ""), ("score", "Score")])]  # fmt: skip
+    if w := d.get("what_if"):
+        out = [*out[:2], "", _what_if_text(d, w), *out[2:]]
+    return "\n".join(out)
+
+
+def _what_if_text(d: dict, w: dict) -> str:
+    head = (
+        f"What if: Net {sg(w['net'])} ({sg(w['change'])})  Off {sg(w['o'])}  Def {sg(w['d'])}"
+        f"  #{w['rank']}  Projected {_projected(w['proj'])}"
+    )
+    rows = [r for r in w["rotation"] if r["min"]]
+    return f"{head}\n" + table(
+        rows, [("name", "Player"), ("min", "Min"), ("impact", "Team Pts")], SIGNED
+    )
+
+
 # ------------------------------------------------------------------ commands
 
 
@@ -186,33 +269,20 @@ def _commands() -> dict:
             "team net ratings",
             lambda p: None,
             lambda a: ("/api/teams", {}),
-            lambda d, a: table(
-                d["rows"],
-                [
-                    ("rank", "#"),
-                    ("team", "Tm"),
-                    ("name", "Name"),
-                    ("net", "Net"),
-                    ("o", "Off"),
-                    ("d", "Def"),
-                    ("wins", "Wins"),
-                ],
-                SIGNED,
-            ),  # fmt: skip
+            lambda d, a: _teams_text(d),
         ),
         "team": (
-            "one team and its roster",
-            lambda p: p.add_argument("abbr"),
-            lambda a: (f"/api/teams/{a.abbr.upper()}", {}),
-            lambda d, a: (
-                f"{d['name']}  Net {sg(d['net'])}  Off {sg(d['o'])}  Def {sg(d['d'])}  "
-                f"{d['wins']:.0f} Wins  (#{d['rank']})\n\n"
-                + table(
-                    d["roster"],
-                    [("name", "Player"), ("min", "Min"), ("avpm", "AvPM"), ("impact", "Team Pts")],
-                    SIGNED,
-                )
+            "one team: rotation, lineups, on/off, four factors, games",
+            lambda p: (
+                p.add_argument("abbr"),
+                p.add_argument(
+                    "--minutes",
+                    help="what-if: player:minutes pairs, e.g. reaves:34,looney:0; the rest "
+                    "of the rotation rescales to 240",
+                ),
             ),
+            lambda a: (f"/api/teams/{a.abbr.upper()}", {"minutes": a.minutes}),
+            lambda d, a: _team_text(d),
         ),
         "rapm": (
             "single-season RAPM",
