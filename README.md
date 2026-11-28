@@ -71,9 +71,12 @@ uv run nba endpoints
 uv run nba --json get "/api/players?sort=d&limit=3"
 ```
 
-## Data: The NBA's Live CDN
+## Data: The NBA's Own Feeds, Since 2003-04
 
-Everything comes from `cdn.nba.com`, the JSON behind nba.com's game pages:
+Regular seasons from 2003-04 (LeBron James's rookie year) on. Two sources feed one
+parser:
+
+**2020-21 on: the live CDN** (`cdn.nba.com`, the JSON behind nba.com's game pages).
 
 | Endpoint | Used for |
 |---|---|
@@ -81,12 +84,25 @@ Everything comes from `cdn.nba.com`, the JSON behind nba.com's game pages:
 | `liveData/boxscore/boxscore_{game_id}.json` | teams, starters, official minutes, final score |
 | `liveData/playbyplay/playbyplay_{game_id}.json` | every action, with the team in possession |
 
-The play-by-play goes back to 2019-20. Past seasons aren't in the schedule endpoint,
-so their games are found by walking the NBA's game-id scheme once and remembering the
-result. Responses for finished games are cached in `data/nba/` (about 40 KB per game)
-and never re-fetched. A full season takes 20–30 minutes to download the first time at
-the default 2 requests/second (`--rate`), and seconds after that. `--offline` runs on
-the cache alone.
+Past seasons aren't in the schedule endpoint, so their games are found by walking the
+NBA's game-id scheme once and remembering the result. Responses for finished games
+are cached in `data/nba/` (about 40 KB per game) and never re-fetched. `--offline`
+runs on the cache alone.
+
+**2003-04 to 2019-20: stats.nba.com** (`leaguegamelog`, `playbyplayv3`,
+`boxscoretraditionalv3`, and `boxscoremiscv3` for fouls drawn, tracked from 2005-06).
+That play-by-play has no possession field, names the player entering a substitution
+only by name, and skips substitutions between periods. `nba/data/legacy.py` rebuilds
+all three, then the game goes through the same parser and the same checks against the
+box score as a live game. On 2023-24 games, where both feeds exist, the rebuilt
+possessions match the live feed's within about 1% per team and 0.4 per player-game.
+stats.nba.com drops connections from cloud servers, so these seasons are downloaded
+once from a home connection and copied to the server; they never change:
+
+```bash
+uv run darko backfill --rate 3        # ~5 hours; safe to stop and rerun
+rsync -az data/nba/stats data/nba/seasons data/nba/parsed hetzner:$R/data/nba/
+```
 
 The CDN is behind Akamai bot detection, which rejects requests that don't look like
 they came from Chrome on nba.com. `nba/data/client.py` sends that header set, as hoopR
@@ -189,9 +205,8 @@ Not reproduced:
   endpoints used here don't serve player bios, so newcomers start from the average
   debut line.
 - Rest, travel, opponent and seasonality adjustments.
-- Career totals start in 2019-20, the first season the NBA's live feed covers. Long
-  careers are undercounted, so veterans lean a little more on Box AvPM than they
-  would in DARKO.
+- Career totals start in 2003-04. Players who debuted earlier (a handful still
+  active then, none now) have their first seasons undercounted.
 
 ## Website (apm.avyayv.com)
 

@@ -29,6 +29,7 @@ from nba.algorithms.stints import Stints
 log = logging.getLogger(__name__)
 
 RECOMPUTE_RECENT_DATES = 3  # late games may have been missing when these were cached
+SAVE_EVERY = 250  # on/off fits between saves, so a long first run can be resumed
 
 
 def compute_history(
@@ -118,9 +119,10 @@ def compute_history(
 def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) -> pd.DataFrame:
     """Fading RAPM as of the end of every game date before ``as_of``."""
     alpha, half_life = spec["onoff"]["alpha"], spec["onoff"]["half_life_days"]
-    path = cache_dir / f"onoff_alpha{alpha:.0f}_hl{half_life:.0f}.parquet"
     table = history.stints.table
     dates = pd.to_datetime(table["game_date"])
+    # Where the data starts is part of the key: every snapshot depends on all games before it.
+    path = cache_dir / f"onoff_alpha{alpha:.0f}_hl{half_life:.0f}_from{dates.min():%Y%m%d}.parquet"
     wanted = sorted(d for d in dates.unique() if d < as_of)
 
     cached = (
@@ -135,7 +137,7 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) 
     if missing:
         log.info("fitting on/off RAPM for %d date(s)", len(missing))
     fresh = []
-    for day in missing:
+    for i, day in enumerate(missing, 1):
         upto = (dates <= day).to_numpy()
         stints = Stints(table[upto].reset_index(drop=True), history.players, 0.0)
         weights = fading_weights(dates[upto], day, half_life)
@@ -150,6 +152,10 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) 
                 }
             )
         )
+        if i % SAVE_EVERY == 0:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            pd.concat([cached, *fresh], ignore_index=True).to_parquet(path)
+            log.info("on/off RAPM: %d of %d dates", i, len(missing))
     snapshots = pd.concat([cached, *fresh], ignore_index=True)
     if fresh:
         cache_dir.mkdir(parents=True, exist_ok=True)

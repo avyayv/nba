@@ -1,9 +1,18 @@
-"""Client for the NBA's live data CDN (the JSON behind nba.com's game pages).
+"""Client for the NBA's own data: the live CDN, and stats.nba.com for older games.
 
-Endpoints (cdn.nba.com/static/json/...):
+Live CDN (cdn.nba.com/static/json/...), 2020-21 onward:
     staticData/scheduleLeagueV2.json           the current season's schedule
     liveData/boxscore/boxscore_{game_id}.json  teams, players, starters, minutes
     liveData/playbyplay/playbyplay_{game_id}.json  every action, with possession
+
+stats.nba.com/stats/..., for seasons the CDN doesn't have (see ``legacy.py``):
+    leaguegamelog            a season's games and dates
+    playbyplayv3             every action, without possession
+    boxscoretraditionalv3    players, starters, minutes, box score
+    boxscoremiscv3           fouls drawn (tracked from 2005-06)
+
+stats.nba.com drops connections from most cloud servers, so older seasons are
+downloaded once from a home connection (``darko backfill``) and copied to the server.
 
 The CDN sits behind Akamai Bot Manager, which refuses requests that don't carry the
 headers Chrome sends from www.nba.com, so this client sends that set. It is the same
@@ -33,6 +42,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 CDN = "https://cdn.nba.com/static/json"
+STATS = "https://stats.nba.com/stats"
+FOULS_DRAWN_SINCE = 2006  # 2005-06: first season stats.nba.com tracks fouls drawn
 
 # Chrome 140 on Windows, as sent with nba.com's XHRs. Copy the whole sec-ch-ua value
 # from a real Chrome of the User-Agent's major version when updating.
@@ -130,6 +141,46 @@ class NBAClient:
                 zip(uncached, pool.map(lambda g: self.game(g) is not None, uncached), strict=True)
             )
         return [g for g in game_ids if exists.get(g, True)]
+
+    def season_games(self, season: int) -> dict[str, str]:
+        """{game_id: date} for a finished regular season, from stats.nba.com."""
+        path = self.cache_dir / "seasons" / f"stats_regular_{season}.json"
+        if path.exists():
+            return json.loads(path.read_text())
+        if self.offline:
+            return {}
+        game_log = self._get(
+            f"{STATS}/leaguegamelog?Counter=0&Direction=ASC&LeagueID=00&PlayerOrTeam=T"
+            f"&Season={season - 1}-{season % 100:02d}&SeasonType=Regular+Season&Sorter=DATE"
+        )
+        table = game_log["resultSets"][0]
+        at = {name: i for i, name in enumerate(table["headers"])}
+        games = {row[at["GAME_ID"]]: row[at["GAME_DATE"]][:10] for row in table["rowSet"]}
+        games = dict(sorted(games.items()))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(games))
+        return games
+
+    def stats_game(self, game_id: str) -> dict | None:
+        """{"pbp", "box", "misc"} from stats.nba.com for one finished game (``misc`` is
+        None before fouls drawn were tracked), or None if it isn't available."""
+        path = self.cache_dir / "stats" / f"{game_id}.json.gz"
+        if path.exists():
+            return _read(path)
+        if self.offline:
+            return None
+        whole_game = "StartPeriod=0&EndPeriod=0&StartRange=0&EndRange=0&RangeType=0"
+        pbp = self._get(f"{STATS}/playbyplayv3?GameID={game_id}&StartPeriod=0&EndPeriod=0")
+        box = self._get(f"{STATS}/boxscoretraditionalv3?GameID={game_id}&{whole_game}")
+        if not pbp or not box or not pbp.get("game", {}).get("actions"):
+            return None
+        misc = None
+        if 2000 + int(game_id[3:5]) + 1 >= FOULS_DRAWN_SINCE:
+            misc = self._get(f"{STATS}/boxscoremiscv3?GameID={game_id}&{whole_game}")
+        raw = {"pbp": pbp["game"], "box": box["boxScoreTraditional"],
+               "misc": misc and misc["boxScoreMisc"]}  # fmt: skip
+        _write(path, raw)
+        return raw
 
     def cached_ids(self, prefix: str) -> list[str]:
         """Ids of every cached game whose id starts with ``prefix``."""

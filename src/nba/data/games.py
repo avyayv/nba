@@ -13,7 +13,8 @@ court when it happened.
 
 Each game is checked against the box score. It is excluded when a lineup ever has
 other than five players, summed points miss the final score, or any player's minutes
-rebuilt from the lineups are off from the official minutes by more than a minute.
+rebuilt from the lineups are off from the official minutes by more than a minute
+(2.5 minutes for old box scores that only give whole minutes).
 Smaller minute gaps and stats credited to players not on court are reported as
 warnings.
 """
@@ -37,6 +38,9 @@ _SECONDARY_PLAYERS = ("assistPersonId", "stealPersonId", "blockPersonId", "foulD
 
 MINUTES_TOLERANCE_SECS = 5.0  # warn above this
 MINUTES_ERROR_SECS = 60.0  # lineups are wrong; exclude the game
+# Box scores before 2006-07 give whole minutes, rounded so each team's add up to 240,
+# which leaves honest gaps of up to ~1.8 minutes; wrong lineups are off by far more.
+ROUNDED_MINUTES_ERROR_SECS = 150.0
 
 _HOME, _AWAY = 1, -1  # team with the ball, per action (0: none)
 
@@ -192,6 +196,9 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
         scored = events[f"pts_{side}"].sum()
         if team["score"] != scored:
             parsed.errors.append(f"{side} points {scored} != final score {team['score']}")
+        error_secs = (
+            ROUNDED_MINUTES_ERROR_SECS if game.get("minutesRounded") else MINUTES_ERROR_SECS
+        )
         for p in team["players"]:
             official = _duration_secs(p["statistics"]["minutes"])
             gap = abs(official - seconds_played.get(p["personId"], 0.0))
@@ -200,7 +207,7 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
                     f"{p['name']}: rebuilt {seconds_played.get(p['personId'], 0.0) / 60:.1f} min"
                     f" vs official {official / 60:.1f}"
                 )
-                (parsed.errors if gap > MINUTES_ERROR_SECS else parsed.warnings).append(message)
+                (parsed.errors if gap > error_secs else parsed.warnings).append(message)
     return parsed
 
 
@@ -263,10 +270,16 @@ def _player_box(parsed: ParsedGame, teams: dict, events: pd.DataFrame) -> pd.Dat
                     "minutes": _duration_secs(stats["minutes"]) / 60,
                     "off_poss": off_poss.get(pid, 0.0),
                     "def_poss": def_poss.get(pid, 0.0),
-                    **{ours: stats.get(theirs, 0) or 0 for ours, theirs in BOX_STATS.items()},
+                    **{ours: _stat(stats, theirs) for ours, theirs in BOX_STATS.items()},
                 }
             )
     return pd.DataFrame(rows)
+
+
+def _stat(stats: dict, key: str) -> float:
+    """A missing or null stat is zero; NaN (not tracked that season) stays NaN."""
+    value = stats.get(key)
+    return 0 if value is None else value
 
 
 def _is_bookkeeping(action: dict) -> bool:

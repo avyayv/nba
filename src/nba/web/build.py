@@ -31,6 +31,7 @@ ROTATION_MINUTES = 12  # projected minutes to count as a rotation player for per
 SPARK_GAMES = 40
 GAME_LOG = 25
 RAPM_MIN_POSS = 300
+RAPM_CACHE_VERSION = 1  # bump to refit cached seasons
 
 BOX_LOG_COLS = [
     "pts",
@@ -58,7 +59,10 @@ def build_site(
     history,
     report: dict,
     model_fitted: str | None = None,
+    rapm_cache: Path | None = None,
 ) -> None:
+    """``rapm_cache``: where finished seasons' RAPM tables are kept, so the nightly
+    build only refits the season in progress."""
     tmp = out_dir.with_name(out_dir.name + ".building")
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -114,7 +118,7 @@ def build_site(
     _write(data / "players.json", players)
 
     _write(data / "teams.json", _teams(current))
-    _write(data / "rapm.json", _season_rapm(history, season))
+    _write(data / "rapm.json", _season_rapm(history, season, rapm_cache))
     _write(
         data / "meta.json",
         {
@@ -238,13 +242,20 @@ def _teams(current: pd.DataFrame) -> list[dict]:
     return sorted(teams, key=lambda t: -t["net"])
 
 
-def _season_rapm(history, season: int) -> dict:
+def _season_rapm(history, season: int, cache: Path | None) -> dict:
+    """Single-season RAPM for every season, newest first. Finished seasons never change,
+    so they are fit once and read back from ``cache``."""
     table = history.stints.table
+    last_team = (  # each player's team at the end of each season
+        history.box.sort_values("game_date").groupby(["season", "player_id"])["team"].last()
+    )
     out = {}
-    for s in (season, season - 1):
-        stints = Stints(table[table["season"] == s].reset_index(drop=True), history.players, 0.0)
-        if stints.table.empty:
+    for s in sorted(table["season"].unique(), reverse=True):
+        path = cache / f"{s}_v{RAPM_CACHE_VERSION}.json" if cache else None
+        if s < season and path and path.exists():
+            out[format_season(s)] = json.loads(path.read_text())
             continue
+        stints = Stints(table[table["season"] == s].reset_index(drop=True), history.players, 0.0)
         result = fit_rapm(stints)
         r = result.ratings
         r = r[(r["poss_off"] + r["poss_def"]) >= RAPM_MIN_POSS]
@@ -254,7 +265,7 @@ def _season_rapm(history, season: int) -> dict:
                 {
                     "id": int(pid),
                     "name": x["name"],
-                    "team": x["team"],
+                    "team": last_team.get((s, pid), x["team"]),
                     "poss": int(x["poss_off"] + x["poss_def"]),
                     "o": _r(x["o_rapm"]),
                     "d": _r(x["d_rapm"]),
@@ -263,6 +274,9 @@ def _season_rapm(history, season: int) -> dict:
                 for pid, x in r.iterrows()
             ],
         }
+        if s < season and path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(out[format_season(s)]))
     return out
 
 

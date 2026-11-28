@@ -50,7 +50,7 @@ STAT_BY_NAME = {s.name: s for s in STATS}
 def observations(box: pd.DataFrame, stat: Stat) -> tuple[np.ndarray, np.ndarray]:
     """(numerator, exposure) per player-game. A rate's projection is numerator/exposure:
     per possession for counting stats (times ``scale`` for per 100), per attempt for
-    percentages, per game for minutes."""
+    percentages, per game for minutes. Untracked values count as no exposure."""
     made = box[stat.made].to_numpy(dtype=float)
     if stat.exposure == "poss":
         exposure = ((box["off_poss"] + box["def_poss"]) / 2).to_numpy(dtype=float)
@@ -58,4 +58,6 @@ def observations(box: pd.DataFrame, stat: Stat) -> tuple[np.ndarray, np.ndarray]
         exposure = np.ones(len(box))
     else:
         exposure = box[stat.exposure].to_numpy(dtype=float)
-    return made, exposure
+    # A stat not tracked that season (fouls drawn before 2005-06) is NaN: no observation.
+    untracked = np.isnan(made)
+    return np.where(untracked, 0.0, made), np.where(untracked, 0.0, exposure)

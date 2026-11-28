@@ -64,7 +64,11 @@ def estimate_priors(panel: Panel, data: StatData, first_season_end: float) -> di
     def mean(cells: np.ndarray) -> float:
         return float(data.made[cells & seen].sum() / data.exposure[cells & seen].sum())
 
-    veteran = ~panel.newcomer[:, None] & (panel.day < first_season_end)
+    # Veterans in the first season this stat was tracked (fouls drawn start in 2005-06).
+    first_seen = panel.day[seen].min()
+    first_season_end += first_seen - np.nanmin(panel.day)
+    in_first_season = (panel.day >= first_seen) & (panel.day < first_season_end)
+    veteran = ~panel.newcomer[:, None] & in_first_season
     newcomer = panel.newcomer[:, None] & (games < NEWCOMER_PRIOR_GAMES)
     return {"veteran": mean(veteran), "newcomer": mean(newcomer)}
 

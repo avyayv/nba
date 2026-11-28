@@ -109,7 +109,8 @@ def method(s: Store) -> dict:
         "P = career possessions on that side.",
         "projections": "Each of 16 box-score rates: an exponential-decay average and a Kalman "
         "filter, tuned on next-game error and blended by whichever wins on a held-out season.",
-        "data": "NBA live play-by-play and box scores from 2019-20. Rebuilt nightly at 00:00 PT.",
+        "data": "NBA play-by-play and box scores since 2003-04 (regular season): the live "
+        "feed from 2020-21, stats.nba.com before that. Rebuilt nightly at 00:00 PT.",
         "refit": "The model is refit once a year, on October 1. Within a season, past ratings "
         "don't change; a refit can shift the whole history once.",
         "model_fitted": s.load("meta.json").get("model_fitted"),

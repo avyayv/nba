@@ -366,7 +366,7 @@ async function rapmView() {
   const rapm = await load("rapm.json");
   const seasons = Object.keys(rapm);
   const state = { season: seasons[0], key: "rapm", desc: true, q: "" };
-  app.innerHTML = `<section class="p"><h2>Season RAPM <span class="ctl">${tabs("season", seasons.map((x) => [x, x]), state.season)}
+  app.innerHTML = `<section class="p"><h2>Season RAPM <span class="ctl"><span class="tabs"><select id="season" aria-label="Season">${seasons.map((x) => `<option value="${x}">${x}</option>`).join("")}</select></span>
       <span class="tabs"><input id="q" type="search" placeholder="Filter" aria-label="Filter Players" autocomplete="off"></span><span id="count" class="dim"></span></span></h2>
     <div class="scroll"><table class="t" id="board"><thead><tr><th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("rapm", "RAPM")}${th("o", "Off")}${th("d", "Def")}${th("poss", "Poss")}<th class="l hide-sm"></th></tr></thead>
     <tbody id="rows"></tbody></table></div></section>`;
@@ -385,7 +385,7 @@ async function rapmView() {
   render();
   sortable(document.getElementById("board"), state, render);
   goRow(tbody);
-  onTabs("season", (v) => { state.season = v; render(); });
+  document.getElementById("season").addEventListener("change", (e) => { state.season = e.target.value; render(); });
   document.getElementById("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
 }
 
@@ -458,7 +458,7 @@ async function methodView() {
       <p><b>ON/OFF</b> RAPM From Play-By-Play, Every Game Fading On A 1-Year Half-Life.</p>
       <p><b>BLEND</b> On/Off Weight = P/(P+10000) Offense, P/(P+6000) Defense; P = Career Possessions.</p>
       <p><b>PROJ</b> Each Stat: Fading Average + Kalman Filter; Keep Whichever Wins On A Held-Out Season.</p>
-      <p><b>DATA</b> NBA Live Play-By-Play And Box Scores, 2019-20 On. Rebuilt Nightly At 00:00 PT.</p>
+      <p><b>DATA</b> NBA Play-By-Play And Box Scores Since 2003-04: The Live Feed From 2020-21, stats.nba.com Before That. Rebuilt Nightly At 00:00 PT.</p>
       <p><b>REFIT</b> Once A Year, On Oct 1. Past Ratings Hold Still All Season.</p>
       <p><b>FILM</b> Recent ESPN Clips, Indexed Every 30 Minutes. Videos Stream From ESPN.</p>
       <p class="dim">A Rebuild Of DARKO's Public Write-Up. No Rookie Priors, Aging Curves Or Rest/Travel Adjustments.</p>

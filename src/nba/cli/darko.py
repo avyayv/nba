@@ -1,5 +1,6 @@
 """``darko fit`` trains the model; ``darko update`` (or plain ``darko``) scores today;
-``darko publish`` scores today and rebuilds the website.
+``darko publish`` scores today and rebuilds the website; ``darko backfill`` downloads
+the seasons before 2020-21 from stats.nba.com (run it from a home connection).
 
 Nightly use is just ``uv run darko``: it downloads last night's games, re-projects
 every player and writes output/darko/latest.csv plus a dated copy.
@@ -16,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from nba.data.client import NBAClient
-from nba.data.seasons import FIRST_SEASON, format_season, parse_season
+from nba.data.seasons import FIRST_SEASON, LIVE_FIRST_SEASON, backfill, format_season, parse_season
 from nba.pipeline.darko import fit, fitted_on, update
 from nba.web.build import build_site
 
@@ -28,6 +29,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     client = NBAClient(Path(args.cache_dir), requests_per_second=args.rate, offline=args.offline)
     model_dir = Path(args.model_dir)
+
+    if args.command == "backfill":
+        since = parse_season(args.since) if args.since else FIRST_SEASON
+        summary = backfill(client, range(since, LIVE_FIRST_SEASON))
+        for season, row in summary.items():
+            print(f"{format_season(season)}: {row['games']} games, {row['excluded']} excluded")
+        return 0
 
     if args.command == "fit":
         since = parse_season(args.since) if args.since else FIRST_SEASON
@@ -52,7 +60,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "publish":
         report = json.loads((model_dir / "report.json").read_text())
-        build_site(Path(args.site_dir), ratings, cells, history, report, fitted_on(model_dir))
+        build_site(
+            Path(args.site_dir),
+            ratings,
+            cells,
+            history,
+            report,
+            fitted_on(model_dir),
+            rapm_cache=client.cache_dir / "rapm",
+        )
         log.info("built the site in %s", args.site_dir)
 
     regulars = ratings[ratings["games_this_season"] >= args.min_games]
@@ -92,10 +108,12 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="darko", description="DARKO-style daily player projections and AvPM."
     )
-    p.add_argument("command", nargs="?", choices=["update", "fit", "publish"], default="update")
+    p.add_argument(
+        "command", nargs="?", choices=["update", "fit", "publish", "backfill"], default="update"
+    )
     p.add_argument(
         "--since",
-        help=f"fit: first season of data (default: {format_season(FIRST_SEASON)}, the earliest)",
+        help=f"fit, backfill: first season (default: {format_season(FIRST_SEASON)}, the earliest)",
     )
     p.add_argument(
         "--validate-on", help="fit: season held out for the report (default: last finished)"

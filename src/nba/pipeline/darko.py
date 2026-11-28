@@ -45,7 +45,7 @@ from nba.algorithms.projections import (
     tune,
 )
 from nba.algorithms.rapm import fit_rapm
-from nba.algorithms.stats import STAT_BY_NAME, STATS
+from nba.algorithms.stats import STAT_BY_NAME, STATS, observations
 from nba.algorithms.stints import Stints, build_stints
 from nba.data.client import NBAClient
 from nba.data.seasons import FIRST_SEASON, current_season, format_season, load_seasons
@@ -200,15 +200,14 @@ def _rmse(report: dict) -> dict:
 
 def season_rates(box: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     """Actual per-possession rates, percentages and minutes per game, grouped by ``by``."""
-    sums = (
-        box.assign(poss=(box["off_poss"] + box["def_poss"]) / 2, games=1)
-        .groupby(by)
-        .sum(numeric_only=True)
-    )
+    parts = {"poss": (box["off_poss"] + box["def_poss"]).to_numpy(float) / 2}
+    for stat in STATS:
+        parts[f"{stat.name}:made"], parts[f"{stat.name}:exposure"] = observations(box, stat)
+    sums = pd.DataFrame(parts, index=box.index).groupby([box[c] for c in by]).sum()
     rates = pd.DataFrame(index=sums.index)
     for stat in STATS:
-        exposure = {"poss": "poss", "game": "games"}.get(stat.exposure, stat.exposure)
-        rates[stat.name] = sums[stat.made] / sums[exposure].where(sums[exposure] > 0)
+        exposure = sums[f"{stat.name}:exposure"]
+        rates[stat.name] = sums[f"{stat.name}:made"] / exposure.where(exposure > 0)
     return rates.assign(poss=sums["poss"])
 
 
