@@ -5,5 +5,5 @@ rapm.py         ridge regression of points per 100 on who was on the floor
 stats.py        the 16 box-score rates that get projected
 filters.py      exponential decay and Kalman filter projections per stat
 projections.py  tuning both filters and blending them
-dpm.py          box DPM, on/off DPM, and the blend
+avpm.py          box AvPM, on/off AvPM, and the blend
 """

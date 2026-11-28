@@ -1,0 +1,141 @@
+"""The read API's contract: what agents and the CLI can rely on."""
+
+import json
+
+import pytest
+
+from nba.api.queries import Store
+from nba.api.server import ENDPOINTS, dispatch
+from nba.cli.nba import main as nba_cli
+from nba.data.clips import ClipCatalog
+
+
+def _player(pid, name, team, avpm, gp=10, minutes=30.0):
+    return {"id": pid, "name": name, "team": team, "avpm": avpm, "o": avpm / 2, "d": avpm / 2,
+            "box": 1.0, "onoff": 2.0, "wo": 0.5, "wd": 0.5, "min": minutes, "gp": gp,
+            "last": "2026-11-20", "d30": 0.5, "spark": [avpm - 1, avpm]}  # fmt: skip
+
+
+def _page(p):
+    now = {"avpm": p["avpm"], "o": p["o"], "d": p["d"], "box_o": 1, "box_d": 1, "onoff_o": 1,
+           "onoff_d": 1, "wo": 0.5, "wd": 0.5, "poss": 5000, "gp": p["gp"]}  # fmt: skip
+    game = {"date": "2026-11-20", "opp": "BOS", "home": True, "min": 30, "pts": 20, "fg2m": 5,
+            "fg2a": 9, "fg3m": 2, "fg3a": 5, "ftm": 4, "fta": 4, "oreb": 1, "dreb": 6, "ast": 3,
+            "stl": 1, "blk": 1, "tov": 2, "pf": 2, "plus_minus": 5, "avpm": p["avpm"]}  # fmt: skip
+    return {"id": p["id"], "name": p["name"], "team": p["team"], "now": now,
+            "series": {"date": ["2026-11-20"], "season": [2027], "team": [p["team"]],
+                       "avpm": [p["avpm"]], "o": [p["o"]], "d": [p["d"]], "box": [1], "onoff": [2]},
+            "proj": {"pts": {"now": 0.25, "pctile": 80.0, "league": 0.21, "hist": []}},
+            "games": [game] * 3}  # fmt: skip
+
+
+def _clip(cid, title, date, kind, team, player, seconds, expires=""):
+    return {"id": cid, "title": title, "description": title, "published": f"{date}T20:00:00Z",
+            "gameDate": date, "kind": kind, "duration": seconds, "expires": expires,
+            "teams": [{"id": "1", "name": team, "abbr": team}], "players": [{"id": "9", "name": player}],
+            "matchup": "GSW at LAL", "video": "https://example.org/v.mp4",
+            "thumbnail": "https://example.org/t.jpg", "sourceUrl": "https://example.org", "source": "ESPN"}  # fmt: skip
+
+
+@pytest.fixture
+def store(tmp_path):
+    players = [
+        _player(1, "Nikola Jokić", "DEN", 7.5),
+        _player(2, "Jalen Williams", "OKC", 3.0),
+        _player(3, "Jaylin Williams", "OKC", -1.0),
+        _player(4, "Deep Bench", "DEN", 9.0, gp=2, minutes=4.0),  # not a rotation player
+    ]
+    data = tmp_path / "site" / "data"
+    (data / "players").mkdir(parents=True)
+    (data / "players.json").write_text(json.dumps(players))
+    for p in players:
+        (data / "players" / f"{p['id']}.json").write_text(json.dumps(_page(p)))
+    roster = [{"id": 1, "name": "Nikola Jokić", "min": 34, "avpm": 7.5, "impact": 1.1}]
+    (data / "teams.json").write_text(json.dumps([
+        {"team": "DEN", "o": 2.0, "d": 1.0, "net": 3.0, "wins": 49.0, "roster": roster},
+        {"team": "OKC", "o": 1.0, "d": 1.0, "net": 2.0, "wins": 46.0, "roster": []},
+    ]))  # fmt: skip
+    rows = [
+        {"id": 2, "name": "Jalen Williams", "team": "OKC", "poss": 900, "o": 1, "d": 1, "rapm": 2}
+    ]
+    (data / "rapm.json").write_text(json.dumps({"2026-27": {"alpha": 2000, "rows": rows}}))
+    (data / "meta.json").write_text(json.dumps({
+        "built": "2026-11-26T08:00:00+00:00", "as_of": "2026-11-26", "through": "2026-11-25",
+        "season": "2026-27", "games": 200, "players": 4, "league": {}, "stats": [],
+        "report": {"projection_rmse": {}, "box_avpm": {}, "onoff_alpha": 1000}}))  # fmt: skip
+
+    clips = ClipCatalog(tmp_path / "clips.sqlite3")
+    clips.store([
+        _clip("1", "Nikola Jokic throws down", "2026-11-11", "Dunks", "DEN", "Nikola Jokic", 30),
+        _clip("2", "Jokic makes a three", "2026-11-12", "Three-Pointers", "DEN", "Nikola Jokic", 20),
+        _clip("3", "Jalen Williams fires from deep", "2026-11-12", "Three-Pointers", "OKC", "Jalen Williams", 15),
+        _clip("4", "Expired Jokic clip", "2026-11-12", "Dunks", "DEN", "Nikola Jokic", 10,
+              expires="2001-01-01T00:00:00Z"),
+    ])  # fmt: skip
+    return Store(tmp_path / "site", clips)
+
+
+def get(store, path, **params):
+    return dispatch(store, path, {k: [str(v)] for k, v in params.items()})
+
+
+def test_clip_search_filters_intersect_page_and_hide_expired(store):
+    assert get(store, "/api/clips", q="jokic", team="DEN", kind="Dunks")[1]["total"] == 1
+    assert get(store, "/api/clips", q="jokic", team="OKC")[1]["total"] == 0
+    assert get(store, "/api/clips", q="williams threes")[1]["clips"][0]["id"] == "3"
+    assert get(store, "/api/clips", date="2026-11-12", kind="Three-Pointers")[1]["total"] == 2
+    first = get(store, "/api/clips", limit=1, sort="oldest")[1]
+    assert first["clips"][0]["id"] == "1" and first["hasMore"]
+    assert get(store, "/api/clips", limit=1, offset=1, sort="oldest")[1]["clips"][0]["id"] == "2"
+    assert get(store, "/api/clips", sort="shortest")[1]["clips"][0]["id"] == "3"
+    assert get(store, "/api/clips")[1]["total"] == 3  # the expired clip never shows
+    assert [c["id"] for c in get(store, "/api/players/jokic/clips")[1]["clips"]] == ["2", "1"]
+
+
+def test_untrusted_input_is_literal_and_bad_requests_are_client_errors(store):
+    for q in ["' OR 1=1 --", "%", "_"]:
+        assert get(store, "/api/clips", q=q)[1]["total"] == 0
+    for path, params in [
+        ("/api/clips", {"offset": "abc"}),
+        ("/api/clips", {"date": "yesterday"}),
+        ("/api/clips", {"kind": "Haymakers"}),
+        ("/api/players", {"sort": "height"}),
+        ("/api/players", {"color": "blue"}),  # unknown parameter
+    ]:
+        assert get(store, path, **params)[0] == 400
+    assert get(store, "/api/clips/nope")[0] == 404
+    assert get(store, "/api/teams/XYZ")[0] == 404
+    assert get(store, "/api/nothing")[0] == 404
+
+
+def test_players_by_id_or_name_and_ambiguous_names_list_candidates(store):
+    status, p = get(store, "/api/players/jokic", history="false", games=2)
+    assert status == 200 and p["id"] == 1 and p["rank"] == 1 and len(p["games"]) == 2
+    assert "history" not in p
+    assert get(store, "/api/players/2")[1]["name"] == "Jalen Williams"
+    status, err = get(store, "/api/players/williams")
+    assert status == 404 and {m["id"] for m in err["matches"]} == {2, 3}
+
+
+def test_leaderboard_scope_filters_and_sorting(store):
+    rotation = get(store, "/api/players")[1]
+    assert [r["id"] for r in rotation["rows"]] == [1, 2, 3]  # Deep Bench is not rotation
+    everyone = get(store, "/api/players", scope="all")[1]
+    assert everyone["rows"][0]["id"] == 4 and everyone["rows"][0]["rank"] is None
+    okc = get(store, "/api/players", team="okc", sort="avpm", order="asc")[1]
+    assert [r["id"] for r in okc["rows"]] == [3, 2]
+
+
+def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
+    for e in ENDPOINTS:
+        path = e.path.format(key="jokic", abbr="DEN", clip_id="1")
+        params = {"q": "jok"} if e.path == "/api/search" else {}
+        assert get(store, path, **params)[0] == 200, e.path
+    local = ["--local", str(store.site_dir), "--clips-db", str(store.clips.path)]
+    commands = [["players"], ["player", "jokic"], ["movers"], ["distribution"], ["teams"],
+                ["team", "den"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
+                ["meta"], ["method"], ["endpoints"], ["get", "/api/teams/DEN"]]  # fmt: skip
+    for command in commands:
+        assert nba_cli([*local, *command]) == 0, command
+    assert nba_cli([*local, "player", "nobody-at-all"]) == 1
+    assert "Nikola Jokić" in capsys.readouterr().out

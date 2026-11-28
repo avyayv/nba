@@ -1,4 +1,5 @@
-# apm.avyayv.com: nginx serves the site; the worker rebuilds it every night.
+# apm.avyayv.com: nginx serves the site and proxies /api; the api serves JSON and keeps the
+# Film Room clip index fresh; the worker rebuilds the ratings every night.
 services:
   web:
     image: nginx:1.27-alpine
@@ -18,9 +19,23 @@ services:
       - "traefik.http.routers.apm.tls.certresolver=letsencrypt"
       - "traefik.http.services.apm.loadbalancer.server.port=80"
 
-  worker:
+  api:
     build:
       context: ./app
+    image: apm-avyayv-com-app
+    container_name: apm-avyayv-com-api
+    restart: unless-stopped
+    command: ["nba", "--clips-db", "/data/clips.sqlite3", "serve", "--site-dir", "/site/current", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ./data:/data
+      - ./site:/site:ro
+    networks:
+      - traefik-network
+    mem_limit: 512m
+
+  worker:
+    image: apm-avyayv-com-app  # built by the api service
+    pull_policy: never
     container_name: apm-avyayv-com-worker
     restart: unless-stopped
     environment:

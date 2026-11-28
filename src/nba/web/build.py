@@ -1,10 +1,11 @@
 """Write the static site: the front end in ``site/`` plus JSON data for it.
 
 data/meta.json         when it was built, coverage, model accuracy
-data/players.json      the leaderboard: every active player's current DPM and pieces
-data/players/{id}.json one player's DPM history, projections and recent games
-data/teams.json        team ratings from roster DPM and projected minutes
+data/players.json      the leaderboard: every active player's current AvPM and pieces
+data/players/{id}.json one player's AvPM history, projections and recent games
+data/teams.json        team ratings from roster AvPM and projected minutes
 data/rapm.json         season RAPM leaderboards
+llms.txt               how agents can use the API and CLI
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import pandas as pd
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
+from nba.api.server import llms_txt
 from nba.data.seasons import format_season
 
 STATIC_DIR = Path(__file__).resolve().parents[3] / "site"
@@ -29,6 +31,7 @@ ROTATION_MINUTES = 12  # projected minutes to count as a rotation player for per
 SPARK_GAMES = 40
 GAME_LOG = 25
 RAPM_MIN_POSS = 300
+RAPM_CACHE_VERSION = 1  # bump to refit cached seasons
 
 BOX_LOG_COLS = [
     "pts",
@@ -50,8 +53,16 @@ BOX_LOG_COLS = [
 
 
 def build_site(
-    out_dir: Path, current: pd.DataFrame, cells: pd.DataFrame, history, report: dict
+    out_dir: Path,
+    current: pd.DataFrame,
+    cells: pd.DataFrame,
+    history,
+    report: dict,
+    model_fitted: str | None = None,
+    rapm_cache: Path | None = None,
 ) -> None:
+    """``rapm_cache``: where finished seasons' RAPM tables are kept, so the nightly
+    build only refits the season in progress."""
     tmp = out_dir.with_name(out_dir.name + ".building")
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -79,15 +90,15 @@ def build_site(
     for pid, row in current.iterrows():
         series = by_player[pid]
         before = series[series["date"] <= month_ago]
-        delta = float(row["dpm"] - before["dpm"].iloc[-1]) if len(before) else None
+        delta = float(row["avpm"] - before["avpm"].iloc[-1]) if len(before) else None
         players.append(
             {
                 "id": int(pid),
                 "name": row["name"],
                 "team": row["team"],
-                "dpm": _r(row["dpm"]),
-                "o": _r(row["o_dpm"]),
-                "d": _r(row["d_dpm"]),
+                "avpm": _r(row["avpm"]),
+                "o": _r(row["o_avpm"]),
+                "d": _r(row["d_avpm"]),
                 "box": _r(row["box_o"] + row["box_d"]),
                 "onoff": _r(row["onoff_o"] + row["onoff_d"]),
                 "wo": _r(row["w_o"], 3),
@@ -96,18 +107,18 @@ def build_site(
                 "gp": int(row["games_this_season"]),
                 "last": row["last_game"],
                 "d30": None if delta is None else _r(delta),
-                "spark": [_r(v) for v in series["dpm"].tail(SPARK_GAMES)],
+                "spark": [_r(v) for v in series["avpm"].tail(SPARK_GAMES)],
             }
         )
         _write(
             data / "players" / f"{int(pid)}.json",
             _player_page(pid, row, series, box_by_player[pid], percentiles, league),
         )
-    players.sort(key=lambda p: -p["dpm"])
+    players.sort(key=lambda p: -p["avpm"])
     _write(data / "players.json", players)
 
     _write(data / "teams.json", _teams(current))
-    _write(data / "rapm.json", _season_rapm(history, season))
+    _write(data / "rapm.json", _season_rapm(history, season, rapm_cache))
     _write(
         data / "meta.json",
         {
@@ -123,8 +134,10 @@ def build_site(
                 for s in STATS
             ],
             "report": report,
+            "model_fitted": model_fitted,
         },
     )
+    (tmp / "llms.txt").write_text(llms_txt())
 
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -136,15 +149,15 @@ def _player_page(
 ) -> dict:
     played = series[~series["is_today"]]
     log = box.sort_values("game_date").tail(GAME_LOG)
-    after = played.set_index("game_id")["dpm"]
+    after = played.set_index("game_id")["avpm"]
     return {
         "id": int(pid),
         "name": row["name"],
         "team": row["team"],
         "now": {
-            "dpm": _r(row["dpm"]),
-            "o": _r(row["o_dpm"]),
-            "d": _r(row["d_dpm"]),
+            "avpm": _r(row["avpm"]),
+            "o": _r(row["o_avpm"]),
+            "d": _r(row["d_avpm"]),
             "box_o": _r(row["box_o"]),
             "box_d": _r(row["box_d"]),
             "onoff_o": _r(row["onoff_o"]),
@@ -158,9 +171,9 @@ def _player_page(
             "date": [str(d.date()) for d in series["date"]],
             "season": [int(s) for s in series["season"]],
             "team": list(series["team"]),
-            "dpm": [_r(v) for v in series["dpm"]],
-            "o": [_r(v) for v in series["o_dpm"]],
-            "d": [_r(v) for v in series["d_dpm"]],
+            "avpm": [_r(v) for v in series["avpm"]],
+            "o": [_r(v) for v in series["o_avpm"]],
+            "d": [_r(v) for v in series["d_avpm"]],
             "box": [_r(a + b) for a, b in zip(series["box_o"], series["box_d"], strict=True)],
             "onoff": [_r(a + b) for a, b in zip(series["onoff_o"], series["onoff_d"], strict=True)],
         },
@@ -182,7 +195,7 @@ def _player_page(
                 "home": bool(g.home),
                 "min": _r(g.minutes, 1),
                 **{c: int(getattr(g, c)) for c in BOX_LOG_COLS},
-                "dpm": _r(after.get(g.game_id)) if g.game_id in after.index else None,
+                "avpm": _r(after.get(g.game_id)) if g.game_id in after.index else None,
             }
             for g in log.itertuples()
         ][::-1],
@@ -196,8 +209,8 @@ def _teams(current: pd.DataFrame) -> list[dict]:
         group = group.sort_values("proj_minutes", ascending=False)
         minutes = group["proj_minutes"].clip(lower=0)
         share = minutes * (TEAM_MINUTES / minutes.sum())
-        o = float((group["o_dpm"] * share / 48).sum())
-        d = float((group["d_dpm"] * share / 48).sum())
+        o = float((group["o_avpm"] * share / 48).sum())
+        d = float((group["d_avpm"] * share / 48).sum())
         teams.append(
             {
                 "team": team,
@@ -210,8 +223,8 @@ def _teams(current: pd.DataFrame) -> list[dict]:
                         "id": int(pid),
                         "name": r["name"],
                         "min": _r(m, 1),
-                        "dpm": _r(r["dpm"]),
-                        "impact": _r(r["dpm"] * m / 48),
+                        "avpm": _r(r["avpm"]),
+                        "impact": _r(r["avpm"] * m / 48),
                     }
                     for (pid, r), m in zip(group.iterrows(), share, strict=True)
                 ],
@@ -229,13 +242,20 @@ def _teams(current: pd.DataFrame) -> list[dict]:
     return sorted(teams, key=lambda t: -t["net"])
 
 
-def _season_rapm(history, season: int) -> dict:
+def _season_rapm(history, season: int, cache: Path | None) -> dict:
+    """Single-season RAPM for every season, newest first. Finished seasons never change,
+    so they are fit once and read back from ``cache``."""
     table = history.stints.table
+    last_team = (  # each player's team at the end of each season
+        history.box.sort_values("game_date").groupby(["season", "player_id"])["team"].last()
+    )
     out = {}
-    for s in (season, season - 1):
-        stints = Stints(table[table["season"] == s].reset_index(drop=True), history.players, 0.0)
-        if stints.table.empty:
+    for s in sorted(table["season"].unique(), reverse=True):
+        path = cache / f"{s}_v{RAPM_CACHE_VERSION}.json" if cache else None
+        if s < season and path and path.exists():
+            out[format_season(s)] = json.loads(path.read_text())
             continue
+        stints = Stints(table[table["season"] == s].reset_index(drop=True), history.players, 0.0)
         result = fit_rapm(stints)
         r = result.ratings
         r = r[(r["poss_off"] + r["poss_def"]) >= RAPM_MIN_POSS]
@@ -245,7 +265,7 @@ def _season_rapm(history, season: int) -> dict:
                 {
                     "id": int(pid),
                     "name": x["name"],
-                    "team": x["team"],
+                    "team": last_team.get((s, pid), x["team"]),
                     "poss": int(x["poss_off"] + x["poss_def"]),
                     "o": _r(x["o_rapm"]),
                     "d": _r(x["d_rapm"]),
@@ -254,6 +274,9 @@ def _season_rapm(history, season: int) -> dict:
                 for pid, x in r.iterrows()
             ],
         }
+        if s < season and path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(out[format_season(s)]))
     return out
 
 

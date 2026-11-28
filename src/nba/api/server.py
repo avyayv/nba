@@ -1,0 +1,274 @@
+"""The public JSON API (and, for local use, the static site) on Python's stdlib server.
+
+``ENDPOINTS`` is the single list of what the API offers. It drives routing, the
+``GET /api`` index, the ``nba`` CLI's help, and ``llms.txt``.
+"""
+
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import logging
+import re
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from nba.api import queries as Q
+from nba.data.clips import KIND_NAMES, ClipCatalog
+
+log = logging.getLogger(__name__)
+
+INT_PARAMS = {"limit", "offset", "games"}
+BOOL_PARAMS = {"history"}
+SYNC_EVERY_SECS = 30 * 60
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    path: str  # with {placeholders}
+    summary: str
+    fn: Callable
+    params: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def pattern(self) -> re.Pattern:
+        return re.compile("^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", self.path) + "$")
+
+    def doc(self) -> dict:
+        return {
+            "method": "GET",
+            "path": self.path,
+            "summary": self.summary,
+            "params": dict(self.params),
+        }
+
+
+PAGE = (("limit", "rows to return"), ("offset", "rows to skip"))
+ENDPOINTS: tuple[Endpoint, ...] = (
+    Endpoint("/api", "This index: every endpoint and its parameters.", lambda s: index()),
+    Endpoint("/api/health", "Liveness, data freshness and clip count.", lambda s: health(s)),
+    Endpoint("/api/meta", "Season, coverage, build time, league-average projections.", Q.meta),
+    Endpoint("/api/method", "How AvPM works, with projection accuracy.", Q.method),
+    Endpoint(
+        "/api/players",
+        "AvPM leaderboard.",
+        Q.players,
+        (
+            ("q", "part of a name"),
+            ("team", "team abbreviation, e.g. SAS"),
+            ("scope", "rotation (default: 5+ games, 15+ min) or all"),
+            ("sort", "|".join(Q.PLAYER_SORTS)),
+            ("order", "desc (default) or asc"),
+            *PAGE,
+        ),
+    ),
+    Endpoint(
+        "/api/players/{key}",
+        "One player by id or name: ratings, AvPM history, projected box score, game log.",
+        Q.player,
+        (
+            ("history", "include the per-game history (default true)"),
+            ("games", "game-log rows (default 25)"),
+        ),
+    ),
+    Endpoint("/api/players/{key}/clips", "Video clips of a player.", Q.player_clips, PAGE),
+    Endpoint(
+        "/api/movers", "Biggest 30-day AvPM risers and fallers.", Q.movers, (("limit", "per side"),)
+    ),
+    Endpoint("/api/distribution", "Rotation players per point of AvPM.", Q.distribution),
+    Endpoint("/api/teams", "Team net ratings from roster AvPM and projected minutes.", Q.teams),
+    Endpoint(
+        "/api/teams/{abbr}", "One team with its roster and each player's contribution.", Q.team
+    ),
+    Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
+    Endpoint(
+        "/api/rapm",
+        "Single-season RAPM leaderboard.",
+        Q.rapm,
+        (
+            ("season", "e.g. 2025-26 (default: latest)"),
+            ("q", "part of a name"),
+            ("sort", "|".join(Q.RAPM_SORTS)),
+            ("order", "desc or asc"),
+            *PAGE,
+        ),
+    ),  # fmt: skip
+    Endpoint(
+        "/api/clips",
+        "Search the Film Room's video clips.",
+        Q.clips,
+        (
+            ("q", "words anywhere in title, teams, players"),
+            ("team", "team abbreviation"),
+            ("kind", "|".join(KIND_NAMES)),
+            ("date", "game date YYYY-MM-DD"),
+            ("player", "full player name"),
+            ("sort", "newest|oldest|shortest"),
+            *PAGE,
+        ),
+    ),  # fmt: skip
+    Endpoint(
+        "/api/clips/summary",
+        "Clip counts by kind, team and date; last sync.",
+        lambda s: s.clips.summary(),
+    ),
+    Endpoint("/api/clips/{clip_id}", "One clip, with its playable video URL.", Q.clip),
+    Endpoint(
+        "/api/search",
+        "Players, teams and clips matching a query.",
+        Q.search,
+        (("q", "query"), ("limit", "per kind")),
+    ),
+)
+
+
+def index() -> dict:
+    return {
+        "name": "AvPM API",
+        "about": "NBA player impact (AvPM, Avyay Plus-Minus), RAPM, team ratings and video "
+        "clips. Read-only JSON, no key needed.",
+        "cli": "`nba --help` in the avyayv/nba repo: the same reads from a terminal.",
+        "endpoints": [e.doc() for e in ENDPOINTS],
+    }
+
+
+def llms_txt(base: str = "https://apm.avyayv.com") -> str:
+    """A plain-text guide for agents, generated from ENDPOINTS so it can't drift."""
+    lines = [
+        "# AvPM (Avyay Plus-Minus)",
+        "",
+        "> NBA player impact ratings rebuilt nightly from the NBA's own play-by-play, plus RAPM,",
+        "> team ratings and a searchable index of recent ESPN video clips.",
+        "",
+        "Everything on the site is available as read-only JSON. No key, CORS open.",
+        f"Base URL: {base}",
+        "",
+        "AvPM = points per 100 possessions a player adds vs. average, going into his next game",
+        "(offense + defense). Positive defense means better defense. Ratings update at 00:00 PT;",
+        "clips refresh every 30 minutes and play from ESPN's CDN (the `video` field).",
+        "The model refits once a year on October 1, so a season's past ratings stay put.",
+        "",
+        "## Endpoints (all GET)",
+        "",
+    ]
+    for e in ENDPOINTS:
+        lines.append(f"- {e.path}: {e.summary}")
+        lines += [f"    - {k}: {v}" for k, v in e.params]
+    lines += [
+        "",
+        "Players can be addressed by NBA id or by name: /api/players/jokic. An ambiguous name",
+        "returns 404 with `matches`. Bad parameters return 400 with `error`.",
+        "",
+        "## Examples",
+        "",
+        f"- {base}/api/players?team=SAS&limit=5",
+        f"- {base}/api/players/wembanyama?history=false&games=5",
+        f"- {base}/api/clips?q=dunk&team=GSW&limit=3",
+        f"- {base}/api/search?q=curry",
+        "",
+        "## CLI",
+        "",
+        "The `nba` command in https://github.com/avyayv/nba wraps every endpoint:",
+        "`nba players --team SAS`, `nba player jokic`, `nba clips curry --kind Dunks`,",
+        "`nba teams`, `nba rapm`, `nba search QUERY`, `nba endpoints`, `nba get /api/...`.",
+        "Add `--json` for raw JSON. The raw nightly files are under /data/.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def health(s: Q.Store) -> dict:
+    try:
+        through = Q.meta(s)["through"]
+    except Q.NotFound:
+        through = None
+    return {"status": "ok", "through": through, "clips": s.clips.summary()["total"]}
+
+
+def dispatch(store: Q.Store, path: str, query: dict[str, list[str]]):
+    """(status, payload) for one API request."""
+    path = path.rstrip("/") or "/"
+    for endpoint in ENDPOINTS:
+        m = endpoint.pattern.match(path)
+        if not m:
+            continue
+        kwargs: dict[str, object] = {k: urllib.parse.unquote(v) for k, v in m.groupdict().items()}
+        allowed = {name for name, _ in endpoint.params}
+        for name, values in query.items():
+            if name not in allowed:
+                return 400, {"error": f"unknown parameter {name!r}", "allowed": sorted(allowed)}
+            raw = values[-1]
+            if name in INT_PARAMS:
+                if not re.fullmatch(r"-?\d+", raw):
+                    return 400, {"error": f"{name} must be an integer"}
+                kwargs[name] = int(raw)
+            elif name in BOOL_PARAMS:
+                kwargs[name] = raw.lower() not in ("0", "false", "no")
+            else:
+                kwargs[name] = raw
+        try:
+            return 200, endpoint.fn(store, **kwargs)
+        except Q.NotFound as e:
+            return 404, {"error": str(e), "matches": e.matches}
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    return 404, {"error": f"no endpoint {path}", "see": "/api"}
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    store: Q.Store
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+    def log_message(self, format, *args):  # noqa: A002 (stdlib's parameter name)
+        log.debug(format, *args)
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/api" or url.path.startswith("/api/"):
+            try:
+                status, payload = dispatch(self.store, url.path, urllib.parse.parse_qs(url.query))
+            except Exception:
+                log.exception("request failed: %s", self.path)
+                status, payload = 500, {"error": "internal error"}
+            body = json.dumps(payload, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=60")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
+
+def serve(
+    site_dir: Path, clips_db: Path, host: str = "0.0.0.0", port: int = 8080, sync: bool = True
+):
+    """Serve the API and the static site in ``site_dir``. With ``sync``, refresh the
+    Film Room from ESPN now (if empty) and every 30 minutes."""
+    store = Q.Store(Path(site_dir), ClipCatalog(Path(clips_db)))
+    if sync:
+        threading.Thread(target=_sync_loop, args=(store.clips,), daemon=True).start()
+    handler = functools.partial(type("H", (Handler,), {"store": store}), directory=str(site_dir))
+    server = http.server.ThreadingHTTPServer((host, port), handler)
+    log.info("serving %s and /api on http://%s:%d", site_dir, host, port)
+    server.serve_forever()
+
+
+def _sync_loop(catalog: ClipCatalog) -> None:
+    days = 14 if catalog.summary()["total"] == 0 else 7
+    while True:
+        try:
+            catalog.sync(days)
+        except Exception:
+            log.exception("clip sync failed; keeping the last good index")
+        days = 7
+        time.sleep(SYNC_EVERY_SECS)

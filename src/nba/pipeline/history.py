@@ -1,12 +1,12 @@
-"""DPM for every player going into every game he played, plus today.
+"""AvPM for every player going into every game he played, plus today.
 
-* Box DPM comes from the stat projections each player carried into each game: one
+* Box AvPM comes from the stat projections each player carried into each game: one
   pass of the filters gives every pre-game projection at once.
-* On/off DPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
+* On/off AvPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
   per date, cached on disk, so the nightly run only adds yesterday's.
 * Both are blended with the career possessions the player had *before* that game.
 
-The model (tuned decay rates, blenders, Box DPM weights) is the current one applied to
+The model (tuned decay rates, blenders, Box AvPM weights) is the current one applied to
 the past, so older values are what today's model would have said then, not what an
 earlier version of it did say.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from nba.algorithms.dpm import BoxModel, blend_dpm, fading_weights
+from nba.algorithms.avpm import BoxModel, blend_avpm, fading_weights
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
 from nba.algorithms.rapm import fit_rapm
@@ -29,6 +29,7 @@ from nba.algorithms.stints import Stints
 log = logging.getLogger(__name__)
 
 RECOMPUTE_RECENT_DATES = 3  # late games may have been missing when these were cached
+SAVE_EVERY = 250  # on/off fits between saves, so a long first run can be resumed
 
 
 def compute_history(
@@ -73,7 +74,7 @@ def compute_history(
     for col in ("season", "team"):
         cells[col] = cells.groupby("player_id")[col].ffill()
 
-    # Box DPM, centred so a minutes-weighted average player is 0 in each season.
+    # Box AvPM, centred so a minutes-weighted average player is 0 in each season.
     cells["season"] = pd.to_numeric(cells["season"])
     cells[["box_o", "box_d"]] = BoxModel.from_dict(spec["box"]).predict(
         cells[[s.name for s in STATS]]
@@ -99,7 +100,7 @@ def compute_history(
         allow_exact_matches=False,  # going into a game: only games before that date
     )
     cells = cells.set_index("player_id", append=True)
-    blended = blend_dpm(
+    blended = blend_avpm(
         cells[["box_o", "box_d"]],
         cells[["onoff_o", "onoff_d"]],
         cells[["poss_off", "poss_def"]],
@@ -118,9 +119,10 @@ def compute_history(
 def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) -> pd.DataFrame:
     """Fading RAPM as of the end of every game date before ``as_of``."""
     alpha, half_life = spec["onoff"]["alpha"], spec["onoff"]["half_life_days"]
-    path = cache_dir / f"onoff_alpha{alpha:.0f}_hl{half_life:.0f}.parquet"
     table = history.stints.table
     dates = pd.to_datetime(table["game_date"])
+    # Where the data starts is part of the key: every snapshot depends on all games before it.
+    path = cache_dir / f"onoff_alpha{alpha:.0f}_hl{half_life:.0f}_from{dates.min():%Y%m%d}.parquet"
     wanted = sorted(d for d in dates.unique() if d < as_of)
 
     cached = (
@@ -135,7 +137,7 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) 
     if missing:
         log.info("fitting on/off RAPM for %d date(s)", len(missing))
     fresh = []
-    for day in missing:
+    for i, day in enumerate(missing, 1):
         upto = (dates <= day).to_numpy()
         stints = Stints(table[upto].reset_index(drop=True), history.players, 0.0)
         weights = fading_weights(dates[upto], day, half_life)
@@ -150,6 +152,10 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) 
                 }
             )
         )
+        if i % SAVE_EVERY == 0:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            pd.concat([cached, *fresh], ignore_index=True).to_parquet(path)
+            log.info("on/off RAPM: %d of %d dates", i, len(missing))
     snapshots = pd.concat([cached, *fresh], ignore_index=True)
     if fresh:
         cache_dir.mkdir(parents=True, exist_ok=True)

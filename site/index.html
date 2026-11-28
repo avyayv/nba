@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>APM · NBA player impact</title>
-  <meta name="description" content="Daily NBA player impact ratings (DPM), box-score projections and RAPM, rebuilt every night from the NBA's play-by-play.">
+  <title>AvPM · Avyay Plus-Minus</title>
+  <meta name="description" content="AvPM (Avyay Plus-Minus): daily NBA player impact ratings, box-score projections, RAPM and video clips, rebuilt every night from the NBA's play-by-play. JSON API at /api, guide for agents at /llms.txt.">
   <meta name="theme-color" content="#000000">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="API Guide For Agents">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath d='M7 10l6 6-6 6' stroke='%23ffa028' stroke-width='3' fill='none'/%3E%3Crect x='16' y='20' width='9' height='3' fill='%23ffa028'/%3E%3C/svg%3E">
 </head>
 <body>
   <header class="top">
     <div class="cmd">
-      <a class="brand" href="#/" aria-label="APM home">APM</a>
+      <a class="brand" href="#/" aria-label="AvPM Home">AvPM</a>
       <label class="line" for="cmd"><span class="go">&lt;GO&gt;</span>
-        <input id="cmd" type="text" placeholder="player, team or command" autocomplete="off" spellcheck="false" aria-label="Go to a player, team or page" aria-controls="sug" aria-autocomplete="list">
+        <input id="cmd" type="text" placeholder="Player, Team, Clip Or Command" autocomplete="off" spellcheck="false" aria-label="Go To A Player, Team, Clip Or Page" aria-controls="sug" aria-autocomplete="list">
         <kbd>/</kbd>
       </label>
       <ul class="sug" id="sug" role="listbox" hidden></ul>
@@ -27,12 +28,15 @@
       <a href="#/teams" data-nav="teams"><b>2</b> Teams</a>
       <a href="#/rapm" data-nav="rapm"><b>3</b> RAPM</a>
       <a href="#/method" data-nav="method"><b>4</b> Method</a>
+      <a href="#/film" data-nav="film"><b>5</b> Film</a>
+      <a href="#/api" data-nav="api"><b>6</b> API</a>
       <span class="thru" id="thru"></span>
     </nav>
   </header>
   <main id="app" tabindex="-1"><p class="msg">LOADING…</p></main>
   <footer class="status" id="status"></footer>
   <div class="tip" id="tip" role="status" hidden></div>
+  <div class="overlay" id="player" hidden></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

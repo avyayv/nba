@@ -1,23 +1,26 @@
 # nba
 
-NBA player impact ratings built straight from the NBA's own live play-by-play feed:
+**AvPM (Avyay Plus-Minus)**: NBA player impact ratings built straight from the NBA's own
+live play-by-play feed, plus RAPM, team ratings and a Film Room of recent video clips.
+Everything is on [apm.avyayv.com](https://apm.avyayv.com), in a JSON API, and in a CLI.
 
+- **AvPM:** a rebuild of DARKO's daily plus-minus (DPM). It projects each player's
+  next-game box score and blends that with play-by-play impact.
 - **RAPM:** how many points per 100 possessions each player adds on offense and saves
   on defense, controlling for every teammate and opponent who shared the floor.
-- **DPM:** a rebuild of DARKO's daily plus-minus. It projects each player's next-game
-  box score and blends that with play-by-play impact.
-
-The output is published nightly at [apm.avyayv.com](https://apm.avyayv.com).
+- **Film Room:** recent ESPN clips, searchable by player, team, play type and date.
+  It replaces the old nba-video-website project.
 
 ## Layout
 
 ```
 src/nba/
-  data/         collecting and cleaning games      client.py · games.py · seasons.py
-  algorithms/   all the math (start here)          stints → rapm → stats → filters → projections → dpm
+  data/         collecting and cleaning data       client.py · games.py · seasons.py · clips.py
+  algorithms/   all the math (start here)          stints → rapm → stats → filters → projections → avpm
   pipeline/     the nightly run that wires them    darko.py · history.py
-  web/          JSON for the site                  build.py
-  cli/          the `rapm` and `darko` commands
+  api/          every read, as JSON                queries.py · server.py
+  web/          JSON + llms.txt for the site       build.py
+  cli/          the `nba`, `rapm` and `darko` commands
 site/           the front end (plain HTML/CSS/JS)
 deploy/         Docker, nginx and the midnight scheduler
 tests/
@@ -31,14 +34,49 @@ math end to end with the equations, and
 uv sync
 uv run rapm                                        # current season RAPM, through last night
 uv run rapm --season 2025-26 --years 3 --decay 0.6 # three seasons, older ones down-weighted
-uv run darko fit                                   # train the DPM model (~7 min)
+uv run darko fit                                   # train the AvPM model (~7 min)
 uv run darko                                       # score everyone as of today (~10 s)
 uv run darko publish                               # ...and write the static site to output/site
+uv run nba serve                                   # site + /api on localhost:8080
 ```
 
-## Data: the NBA's live CDN
+## For Agents: API And CLI
 
-Everything comes from `cdn.nba.com`, the JSON behind nba.com's game pages:
+Everything the site shows is one GET away, read-only, no key, CORS open. `GET /api`
+lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guide.
+
+| Endpoint | Returns |
+|---|---|
+| `/api/players` | AvPM leaderboard (`q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
+| `/api/players/{id or name}` | ratings, history, projected box score, game log |
+| `/api/players/{key}/clips` | that player's clips |
+| `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
+| `/api/teams`, `/api/teams/{abbr}` | net ratings; one roster with each player's share |
+| `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
+| `/api/clips`, `/api/clips/{id}` | Film Room search (`q`, `team`, `kind`, `date`, `player`, `sort`); one clip with its video URL |
+| `/api/search` | players, teams and clips at once |
+| `/api/meta`, `/api/method`, `/api/health` | coverage, model and accuracy, liveness |
+
+The `nba` command wraps every endpoint. It talks to apm.avyayv.com by default
+(`--api` or `NBA_API` to change it), reads a local build with `--local output/site`,
+and prints raw JSON with `--json`:
+
+```sh
+uv run nba players --team SAS --limit 5
+uv run nba player jokic
+uv run nba clips curry --kind Three-Pointers
+uv run nba team okc
+uv run nba search wemby
+uv run nba endpoints
+uv run nba --json get "/api/players?sort=d&limit=3"
+```
+
+## Data: The NBA's Own Feeds, Since 2003-04
+
+Regular seasons from 2003-04 (LeBron James's rookie year) on. Two sources feed one
+parser:
+
+**2020-21 on: the live CDN** (`cdn.nba.com`, the JSON behind nba.com's game pages).
 
 | Endpoint | Used for |
 |---|---|
@@ -46,12 +84,25 @@ Everything comes from `cdn.nba.com`, the JSON behind nba.com's game pages:
 | `liveData/boxscore/boxscore_{game_id}.json` | teams, starters, official minutes, final score |
 | `liveData/playbyplay/playbyplay_{game_id}.json` | every action, with the team in possession |
 
-The play-by-play goes back to 2019-20. Past seasons aren't in the schedule endpoint,
-so their games are found by walking the NBA's game-id scheme once and remembering the
-result. Responses for finished games are cached in `data/nba/` (about 40 KB per game)
-and never re-fetched. A full season takes 20–30 minutes to download the first time at
-the default 2 requests/second (`--rate`), and seconds after that. `--offline` runs on
-the cache alone.
+Past seasons aren't in the schedule endpoint, so their games are found by walking the
+NBA's game-id scheme once and remembering the result. Responses for finished games
+are cached in `data/nba/` (about 40 KB per game) and never re-fetched. `--offline`
+runs on the cache alone.
+
+**2003-04 to 2019-20: stats.nba.com** (`leaguegamelog`, `playbyplayv3`,
+`boxscoretraditionalv3`, and `boxscoremiscv3` for fouls drawn, tracked from 2005-06).
+That play-by-play has no possession field, names the player entering a substitution
+only by name, and skips substitutions between periods. `nba/data/legacy.py` rebuilds
+all three, then the game goes through the same parser and the same checks against the
+box score as a live game. On 2023-24 games, where both feeds exist, the rebuilt
+possessions match the live feed's within about 1% per team and 0.4 per player-game.
+stats.nba.com drops connections from cloud servers, so these seasons are downloaded
+once from a home connection and copied to the server; they never change:
+
+```bash
+uv run darko backfill --rate 3        # ~5 hours; safe to stop and rerun
+rsync -az data/nba/stats data/nba/seasons data/nba/parsed hetzner:$R/data/nba/
+```
 
 The CDN is behind Akamai bot detection, which rejects requests that don't look like
 they came from Chrome on nba.com. `nba/data/client.py` sends that header set, as hoopR
@@ -113,16 +164,16 @@ rating.
 
 `darko` is a rebuild of Kostya Medvedovsky's DARKO, following the method on
 [darko.app/about](https://www.darko.app/about). It projects every player's box score
-for his next game and turns that into DPM, a forecast of the points per 100
+for his next game and turns that into AvPM, a forecast of the points per 100
 possessions he adds.
 
 ```sh
-uv run darko fit      # train: tune every stat, fit Box DPM, report accuracy (~7 min)
+uv run darko fit      # train: tune every stat, fit Box AvPM, report accuracy (~7 min)
 uv run darko          # nightly: pull last night's games, re-score everyone (~10 s)
 ```
 
 `darko` writes `output/darko/latest.csv` and a dated copy in `output/darko/history/`.
-Each has DPM and its pieces for every player active in the last year, plus his
+Each has AvPM and its pieces for every player active in the last year, plus his
 projected box score. Run `fit` once now, then again every few weeks or each offseason.
 The nightly run only applies the saved model, so it is cheap to schedule.
 
@@ -133,7 +184,7 @@ Trained on 2020-21 to 2024-25 and tested on 2025-26:
   (single games are mostly noise).
 - **Fitted half-lives:** minutes 7 days, points about 3½ months, 3-point % about two
   seasons, close to DARKO's table.
-- **Box DPM:** explains 49% of 3-season RAPM on offense and 25% on defense.
+- **Box AvPM:** explains 49% of 3-season RAPM on offense and 25% on defense.
 
 How it maps to DARKO:
 
@@ -146,7 +197,7 @@ How it maps to DARKO:
 | Gradient-boosted trees combine the two | Each stat tries decay alone, Kalman alone, a linear mix, and a GBDT, and keeps whichever predicts a held-out season best |
 | Box DPM from projected box score | Weighted ridge of 3-season RAPM on season box rates, applied to the projections |
 | On/off from play-by-play with no box prior | RAPM where games fade with a 1-year half-life |
-| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_dpm` |
+| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm` |
 
 Not reproduced:
 
@@ -154,34 +205,39 @@ Not reproduced:
   endpoints used here don't serve player bios, so newcomers start from the average
   debut line.
 - Rest, travel, opponent and seasonality adjustments.
-- Career totals start in 2019-20, the first season the NBA's live feed covers. Long
-  careers are undercounted, so veterans lean a little more on Box DPM than they
-  would in DARKO.
+- Career totals start in 2003-04. Players who debuted earlier (a handful still
+  active then, none now) have their first seasons undercounted.
 
 ## Website (apm.avyayv.com)
 
 `uv run darko publish` scores today's ratings and writes a static site to
 `output/site/`. The front end (`site/`) is plain HTML, CSS and JS over the JSON in
-`data/`. It has:
+`data/`, with the Film Room and API pages reading `/api`. It is styled like a market
+terminal: amber on black, every label in Title Case, keyboard driven (`/` to search,
+`1`–`6` to switch pages, `N`/`P`/`Esc` in the video player).
 
-It is styled like a market terminal: amber on black, keyboard driven (`/` to search,
-`1`–`4` to switch pages).
-
-- **Leaders:** sortable DPM table with trend sparklines, 30-day movers, the DPM
+- **Leaders:** sortable AvPM table with trend sparklines, 30-day movers, the AvPM
   distribution and top teams.
-- **Player pages:** DPM history (overall, offense/defense, box vs on/off), box/on-off
+- **Player pages:** AvPM history (overall, offense/defense, box vs on/off), box/on-off
   weights, projected box score with percentiles, and the game log.
 - **Teams:** net ratings with expandable rosters.
 - **RAPM:** season leaderboards.
 - **Method:** the model in brief, plus projection accuracy.
+- **Film:** the clip grid with search and filters; clips play in an overlay straight
+  from ESPN's CDN. Player pages and team rosters link to their clips.
+- **API:** every endpoint, live from `GET /api`.
 
 `deploy/` runs it on the Hetzner box behind Traefik (`/home/avyay/apm.avyayv.com`):
 
-- `web`: nginx serving `site/current`, routed for `apm.avyayv.com`.
+- `web`: nginx serving `site/current` and proxying `/api`, routed for `apm.avyayv.com`.
+- `api`: `nba serve`, the JSON API. It also refreshes the Film Room from ESPN every 30
+  minutes into `data/clips.sqlite3`.
 - `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`
-  every night at 00:00 Pacific and `darko fit` first on Mondays, retrying a failed
-  night up to 4 times, 30 minutes apart. NBA data, the model and CSVs live in
-  `data/`.
+  every night at 00:00 Pacific, retrying a failed night up to 4 times, 30 minutes
+  apart. Once a year, on October 1, it runs `darko fit` first. If that refit fails,
+  the night publishes with the old model and the refit is tried again the next night.
+  Refitting once a year keeps a season's past ratings fixed. NBA data, the model and
+  CSVs live in `data/`.
 
 Games still in progress at midnight are picked up the next night.
 
@@ -189,7 +245,7 @@ To redeploy after code changes:
 
 ```sh
 R=/home/avyay/apm.avyayv.com
-rsync -az --delete --exclude .venv --exclude .git --exclude data --exclude output --exclude models ./ hetzner:$R/app/
+rsync -az --delete --exclude .venv --exclude .git --exclude /data --exclude /output --exclude /models ./ hetzner:$R/app/
 ssh hetzner "cd $R && docker compose up -d --build"
 ```
 
@@ -220,8 +276,14 @@ uv run pytest
 - `tests/test_darko.py`
   - Checks that projections never see the game they predict.
   - Checks the decay and Kalman filters against closed-form answers.
-  - Checks that Box DPM recovers a known linear target.
+  - Checks that Box AvPM recovers a known linear target.
   - Checks DARKO's career-possession blend weights.
+- `tests/test_api.py`
+  - Checks that clip search filters intersect, page, hide expired clips and treat
+    input literally, and that bad parameters are 400s and unknown things 404s.
+  - Checks players by id or name (ambiguous names list candidates), the rotation
+    filter and sorting.
+  - Calls every endpoint and runs every `nba` command against a small fixture site.
 - `tests/test_model.py`
   - Checks the solver against a direct dense weighted-ridge solve.
   - Checks that cross-validated RAPM recovers known player effects in a simulated

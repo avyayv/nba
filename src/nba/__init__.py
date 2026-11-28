@@ -1,7 +1,7 @@
 """NBA player impact from the NBA's own play-by-play.
 
 nba.data        collect and clean games: API client, game parser, season loader
-nba.algorithms  the math: stints, RAPM, stat filters, projections, DPM
+nba.algorithms  the math: stints, RAPM, stat filters, projections, AvPM
 nba.pipeline    the nightly DARKO-style run that ties them together
 nba.web         writes the static site's JSON
 nba.cli         the `rapm` and `darko` commands

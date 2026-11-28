@@ -1,9 +1,11 @@
-"""Run DARKO every night at midnight Pacific, and refit the model once a week.
+"""Publish AvPM every night at midnight Pacific, and refit the model once a year.
 
 Runs in the worker container. Each night it publishes the site (pull new games, score
-everyone, rebuild the JSON); on Mondays it first refits the model. A failed run (say,
-the NBA's CDN briefly refusing requests) is retried a few times before giving up until
-the next night. On start it publishes immediately if the site has never been built.
+everyone, rebuild the JSON). The model is refit only when it predates the most recent
+October 1, so a season's past ratings never shift mid-season. A failed refit leaves the
+old model in place and is tried again the next night. A failed publish (say, the NBA's
+CDN briefly refusing requests) is retried a few times before giving up until the next
+night. On start it publishes immediately if the site has never been built.
 """
 
 from __future__ import annotations
@@ -17,9 +19,11 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from nba.pipeline.darko import fitted_on
+
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RUN_AT = dt.time(0, 0)
-REFIT_WEEKDAY = 0  # Monday
+REFIT_ON = (10, 1)  # October 1: before the season, with last season's data complete
 RETRIES = 4
 RETRY_WAIT = dt.timedelta(minutes=30)
 
@@ -37,6 +41,17 @@ COMMON = [
 log = logging.getLogger("scheduler")
 
 
+def last_refit_day(today: dt.date) -> dt.date:
+    """The most recent October 1 on or before ``today``."""
+    this_year = dt.date(today.year, *REFIT_ON)
+    return this_year if today >= this_year else dt.date(today.year - 1, *REFIT_ON)
+
+
+def needs_refit(today: dt.date) -> bool:
+    fitted = fitted_on(DATA / "models")
+    return fitted is None or dt.date.fromisoformat(fitted) < last_refit_day(today)
+
+
 def darko(*args: str) -> bool:
     cmd = ["darko", *args, *COMMON]
     log.info("running %s", " ".join(cmd))
@@ -45,10 +60,10 @@ def darko(*args: str) -> bool:
 
 def nightly(today: dt.date) -> None:
     for attempt in range(1, RETRIES + 1):
-        refit_ok = True
-        if today.weekday() == REFIT_WEEKDAY or not (DATA / "models" / "model.json").exists():
-            refit_ok = darko("fit")
-        if refit_ok and darko("publish", "--site-dir", str(SITE), "--top", "10"):
+        if needs_refit(today) and not darko("fit"):
+            log.warning("refit failed; publishing with the previous model if there is one")
+        has_model = fitted_on(DATA / "models") is not None
+        if has_model and darko("publish", "--site-dir", str(SITE), "--top", "10"):
             log.info("published for %s", today)
             return
         if attempt < RETRIES:

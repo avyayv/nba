@@ -1,7 +1,7 @@
 [project]
 name = "nba"
 version = "0.1.0"
-description = "NBA player impact (RAPM and a DARKO-style DPM) from the NBA's own play-by-play."
+description = "NBA player impact (RAPM and AvPM, Avyay Plus-Minus, a DARKO-style rating) from the NBA's own play-by-play."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
 [project.scripts]
 rapm = "nba.cli.rapm:main"
 darko = "nba.cli.darko:main"
+nba = "nba.cli.nba:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -32,3 +33,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "NPY"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]  # fixture rows read better on one line

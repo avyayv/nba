@@ -1,14 +1,14 @@
-"""DPM: box-score value and on/off value, blended by how much a player has played.
+"""AvPM: box-score value and on/off value, blended by how much a player has played.
 
-Box DPM maps a player's box-score rates to points per 100 possessions. It is a
+Box AvPM maps a player's box-score rates to points per 100 possessions. It is a
 weighted ridge regression of RAPM on season box rates (player-seasons, weighted by
 possessions), fit separately for offense and defense, and then applied each night to
 the *projected* rates.
 
-On/off DPM is RAPM from play-by-play alone (no box-score prior) where each stint is
+On/off AvPM is RAPM from play-by-play alone (no box-score prior) where each stint is
 weighted 0.5 ** (days ago / 365), so it tracks current form.
 
-DPM = w * on/off + (1 - w) * box, with w = P / (P + 10,000) on offense and
+AvPM = w * on/off + (1 - w) * box, with w = P / (P + 10,000) on offense and
 P / (P + 6,000) on defense, P being the player's career possessions on that side.
 """
 
@@ -102,7 +102,7 @@ def fading_weights(
     return 0.5 ** (np.clip(age, 0, None) / half_life)
 
 
-def blend_dpm(box: pd.DataFrame, onoff: pd.DataFrame, career: pd.DataFrame) -> pd.DataFrame:
+def blend_avpm(box: pd.DataFrame, onoff: pd.DataFrame, career: pd.DataFrame) -> pd.DataFrame:
     """box: box_o, box_d. onoff: onoff_o, onoff_d (missing for players RAPM hasn't
     seen). career: poss_off, poss_def. All indexed by player id."""
     out = box.join(onoff, how="left").join(career, how="left")
@@ -110,7 +110,7 @@ def blend_dpm(box: pd.DataFrame, onoff: pd.DataFrame, career: pd.DataFrame) -> p
     out[["poss_off", "poss_def"]] = out[["poss_off", "poss_def"]].fillna(0.0)
     out["w_o"] = out["poss_off"] / (out["poss_off"] + ONOFF_OFFENSE_K)
     out["w_d"] = out["poss_def"] / (out["poss_def"] + ONOFF_DEFENSE_K)
-    out["o_dpm"] = out["w_o"] * out["onoff_o"] + (1 - out["w_o"]) * out["box_o"]
-    out["d_dpm"] = out["w_d"] * out["onoff_d"] + (1 - out["w_d"]) * out["box_d"]
-    out["dpm"] = out["o_dpm"] + out["d_dpm"]
+    out["o_avpm"] = out["w_o"] * out["onoff_o"] + (1 - out["w_o"]) * out["box_o"]
+    out["d_avpm"] = out["w_d"] * out["onoff_d"] + (1 - out["w_d"]) * out["box_d"]
+    out["avpm"] = out["o_avpm"] + out["d_avpm"]
     return out

@@ -1,0 +1,437 @@
+"""``nba``: everything the site shows, from a terminal (and for agents).
+
+Each command is one API call. It hits the public API (``--api``, default
+https://apm.avyayv.com) or, with ``--local DIR``, reads a site built by
+``darko publish`` without any server. ``--json`` prints the raw response.
+
+    nba players --team SAS          nba player wembanyama        nba movers
+    nba teams                       nba team OKC                 nba rapm --season 2025-26
+    nba clips curry --kind Dunks    nba clip 50469006            nba search jokic
+    nba meta | method | endpoints   nba get "/api/players?sort=d&limit=5"
+    nba serve                       nba sync-clips
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEFAULT_API = os.environ.get("NBA_API", "https://apm.avyayv.com")
+
+
+def sg(v, d: int = 2) -> str:
+    return "–" if v is None else f"{v:+.{d}f}"
+
+
+def table(rows: list[dict], cols: list[tuple[str, str]], fmt: dict | None = None) -> str:
+    """Plain aligned columns. ``cols`` is [(key, header)]; numbers right-aligned."""
+    fmt = fmt or {}
+    cells = [
+        [str(fmt.get(k, lambda v: "–" if v is None else v)(r.get(k))) for k, _ in cols]
+        for r in rows
+    ]
+    heads = [h for _, h in cols]
+    widths = [max([len(h), *(len(c[i]) for c in cells)]) for i, h in enumerate(heads)]
+    numeric = [bool(cells) and all(_numberish(c[i]) for c in cells) for i in range(len(cols))]
+
+    def line(xs: list[str]) -> str:
+        pairs = enumerate(zip(xs, widths, strict=True))
+        return "  ".join(x.rjust(w) if numeric[i] else x.ljust(w) for i, (x, w) in pairs)
+
+    return "\n".join([line(heads), line(["─" * w for w in widths]), *map(line, cells)])
+
+
+def _numberish(s: str) -> bool:
+    return (
+        s.replace("+", "")
+        .replace("-", "")
+        .replace(".", "")
+        .replace("–", "")
+        .replace("%", "")
+        .isdigit()
+        or s == "–"
+    )
+
+
+SIGNED = {k: sg for k in ("avpm", "o", "d", "box", "onoff", "d30", "net", "rapm", "impact")}
+
+
+# ------------------------------------------------------------------ commands
+
+
+def _commands() -> dict:
+    """name -> (help, add_args(parser), request(args) -> (path, params), render(data, args))"""
+
+    def page(p, limit=25):
+        p.add_argument("--limit", type=int, default=limit)
+        p.add_argument("--offset", type=int, default=0)
+
+    def players_args(p):
+        p.add_argument("-q", "--query", help="part of a name")
+        p.add_argument("--team")
+        p.add_argument("--all", action="store_true", help="everyone, not just rotation players")
+        p.add_argument("--sort", default="avpm")
+        p.add_argument("--asc", action="store_true")
+        page(p)
+
+    def clips_args(p):
+        p.add_argument("query", nargs="*", help="words to find")
+        p.add_argument("--team")
+        p.add_argument(
+            "--kind", help="Highlights, Dunks, Three-Pointers, Blocks, Assists, Steals, Layups"
+        )
+        p.add_argument("--date", help="YYYY-MM-DD")
+        p.add_argument("--player", help="full player name")
+        p.add_argument("--sort", default="newest", choices=["newest", "oldest", "shortest"])
+        page(p, 15)
+
+    def show_clips(d, a):
+        rows = d["clips"]
+        out = table(
+            rows,
+            [
+                ("id", "Id"),
+                ("gameDate", "Date"),
+                ("kind", "Kind"),
+                ("duration", "Secs"),
+                ("title", "Title"),
+            ],
+        )
+        more = f"\n{d['total']} Clips Total" + (" (More With --offset)" if d.get("hasMore") else "")
+        return out + more + "\nPlay: nba clip ID  (Prints The Video URL)"
+
+    return {
+        "players": (
+            "AvPM leaderboard",
+            players_args,
+            lambda a: (
+                "/api/players",
+                {
+                    "q": a.query,
+                    "team": a.team,
+                    "scope": "all" if a.all else None,
+                    "sort": a.sort,
+                    "order": "asc" if a.asc else None,
+                    "limit": a.limit,
+                    "offset": a.offset,
+                },
+            ),  # fmt: skip
+            lambda d, a: (
+                table(
+                    d["rows"],
+                    [
+                        ("rank", "#"),
+                        ("name", "Name"),
+                        ("team", "Tm"),
+                        ("avpm", "AvPM"),
+                        ("o", "Off"),
+                        ("d", "Def"),
+                        ("box", "Box"),
+                        ("onoff", "On/Off"),
+                        ("min", "Min"),
+                        ("d30", "30D"),
+                    ],  # fmt: skip
+                    SIGNED,
+                )
+                + f"\n{d['total']} Players"
+            ),
+        ),
+        "player": (
+            "one player by id or name",
+            lambda p: (
+                p.add_argument("key", help="id or name, e.g. wembanyama"),
+                p.add_argument("--games", type=int, default=10),
+            ),  # fmt: skip
+            lambda a: (
+                f"/api/players/{urllib.parse.quote(a.key)}",
+                {"history": "false", "games": a.games},
+            ),
+            _show_player,
+        ),
+        "movers": (
+            "biggest 30-day AvPM moves",
+            lambda p: p.add_argument("--limit", type=int, default=8),
+            lambda a: ("/api/movers", {"limit": a.limit}),
+            lambda d, a: (
+                "Risers\n"
+                + table(
+                    d["up"],
+                    [("name", "Name"), ("team", "Tm"), ("avpm", "AvPM"), ("d30", "30D")],
+                    SIGNED,
+                )
+                + "\n\nFallers\n"
+                + table(
+                    d["down"],
+                    [("name", "Name"), ("team", "Tm"), ("avpm", "AvPM"), ("d30", "30D")],
+                    SIGNED,
+                )
+            ),
+        ),
+        "distribution": (
+            "rotation players per point of AvPM",
+            lambda p: None,
+            lambda a: ("/api/distribution", {}),
+            lambda d, a: "\n".join(
+                f"{b['from']:+3d}  {'█' * b['count']} {b['count']}" for b in reversed(d["bins"])
+            ),
+        ),
+        "teams": (
+            "team net ratings",
+            lambda p: None,
+            lambda a: ("/api/teams", {}),
+            lambda d, a: table(
+                d["rows"],
+                [
+                    ("rank", "#"),
+                    ("team", "Tm"),
+                    ("name", "Name"),
+                    ("net", "Net"),
+                    ("o", "Off"),
+                    ("d", "Def"),
+                    ("wins", "Wins"),
+                ],
+                SIGNED,
+            ),  # fmt: skip
+        ),
+        "team": (
+            "one team and its roster",
+            lambda p: p.add_argument("abbr"),
+            lambda a: (f"/api/teams/{a.abbr.upper()}", {}),
+            lambda d, a: (
+                f"{d['name']}  Net {sg(d['net'])}  Off {sg(d['o'])}  Def {sg(d['d'])}  "
+                f"{d['wins']:.0f} Wins  (#{d['rank']})\n\n"
+                + table(
+                    d["roster"],
+                    [("name", "Player"), ("min", "Min"), ("avpm", "AvPM"), ("impact", "Team Pts")],
+                    SIGNED,
+                )
+            ),
+        ),
+        "rapm": (
+            "single-season RAPM",
+            lambda p: (p.add_argument("--season"), p.add_argument("-q", "--query"), page(p)),
+            lambda a: (
+                "/api/rapm",
+                {"season": a.season, "q": a.query, "limit": a.limit, "offset": a.offset},
+            ),
+            lambda d, a: (
+                f"RAPM {d['season']}\n"
+                + table(
+                    d["rows"],
+                    [
+                        ("rank", "#"),
+                        ("name", "Name"),
+                        ("team", "Tm"),
+                        ("rapm", "RAPM"),
+                        ("o", "Off"),
+                        ("d", "Def"),
+                        ("poss", "Poss"),
+                    ],
+                    SIGNED,
+                )
+            ),  # fmt: skip
+        ),
+        "clips": (
+            "search Film Room video clips",
+            clips_args,
+            lambda a: (
+                "/api/clips",
+                {
+                    "q": " ".join(a.query) or None,
+                    "team": a.team,
+                    "kind": a.kind,
+                    "date": a.date,
+                    "player": a.player,
+                    "sort": a.sort,
+                    "limit": a.limit,
+                    "offset": a.offset,
+                },
+            ),  # fmt: skip
+            show_clips,
+        ),
+        "clip": (
+            "one clip and its video URL",
+            lambda p: p.add_argument("clip_id"),
+            lambda a: (f"/api/clips/{a.clip_id}", {}),
+            lambda d, a: (
+                f"{d['title']}\n{d['matchup']}  {d['gameDate']}  {d['kind']}  {d['duration']}s\n"
+                f"Players: {', '.join(p['name'] for p in d['players']) or '–'}\n"
+                f"Video: {d['video']}\nSource: {d['sourceUrl']}"
+            ),
+        ),
+        "search": (
+            "players, teams and clips at once",
+            lambda p: p.add_argument("query", nargs="+"),
+            lambda a: ("/api/search", {"q": " ".join(a.query)}),
+            lambda d, a: (
+                "Players\n"
+                + table(
+                    d["players"],
+                    [("id", "Id"), ("name", "Name"), ("team", "Tm"), ("avpm", "AvPM")],
+                    SIGNED,
+                )
+                + "\n\nTeams\n"
+                + table(d["teams"], [("team", "Tm"), ("name", "Name")])
+                + "\n\nClips\n"
+                + table(d["clips"], [("id", "Id"), ("gameDate", "Date"), ("title", "Title")])
+            ),
+        ),
+        "meta": ("data freshness and coverage", lambda p: None, lambda a: ("/api/meta", {}), None),
+        "method": (
+            "how AvPM works, with accuracy",
+            lambda p: None,
+            lambda a: ("/api/method", {}),
+            None,
+        ),
+        "endpoints": (
+            "every API endpoint",
+            lambda p: None,
+            lambda a: ("/api", {}),
+            lambda d, a: "\n".join(
+                f"GET {e['path']}\n    {e['summary']}"
+                + "".join(f"\n    ?{k}  {v}" for k, v in e["params"].items())
+                for e in d["endpoints"]
+            ),
+        ),
+    }
+
+
+def _show_player(d: dict, a) -> str:
+    n = d["now"]
+    head = (
+        f"{d['name']}  {d['team']}  "
+        f"{'#' + str(d['rank']) if d['rank'] else 'Outside Rotation'}  {n['gp']} GP\n"
+        f"AvPM {sg(n['avpm'])}   Off {sg(n['o'])}   Def {sg(n['d'])}   30D {sg(d['d30'])}\n"
+        f"Box  O {sg(n['box_o'])} D {sg(n['box_d'])}   "
+        f"On/Off  O {sg(n['onoff_o'])} D {sg(n['onoff_d'])}   "
+        f"Weights On/Off  O {n['wo']:.0%} D {n['wd']:.0%}\n"
+    )
+    proj = [
+        {"stat": k, "proj": v["now"], "league": v["league"], "pctile": v["pctile"]}
+        for k, v in d["projections"].items()
+    ]
+    num = lambda v: "–" if v is None else (f"{v:.3f}" if abs(v) < 1 else f"{v:.1f}")  # noqa: E731
+    games = [
+        {
+            **g,
+            "fg": f"{g['fg2m'] + g['fg3m']}-{g['fg2a'] + g['fg3a']}",
+            "reb": g["oreb"] + g["dreb"],
+        }
+        for g in d["games"]
+    ]
+    return (
+        head
+        + "\nProjected Box Score\n"
+        + table(
+            proj,
+            [("stat", "Stat"), ("proj", "Proj"), ("league", "League"), ("pctile", "Pctl")],
+            {"proj": num, "league": num, "pctile": lambda v: "–" if v is None else f"{v:.0f}"},
+        )  # fmt: skip
+        + "\n\nGame Log\n"
+        + table(
+            games,
+            [
+                ("date", "Date"),
+                ("opp", "Opp"),
+                ("min", "Min"),
+                ("pts", "Pts"),
+                ("fg", "FG"),
+                ("reb", "Reb"),
+                ("ast", "Ast"),
+                ("plus_minus", "+/-"),
+                ("avpm", "AvPM"),
+            ],
+            SIGNED,
+        )  # fmt: skip
+    )
+
+
+# ------------------------------------------------------------------ transport
+
+
+def fetch(args, path: str, params: dict) -> tuple[int, dict]:
+    params = {k: v for k, v in params.items() if v not in (None, "")}
+    if args.local:
+        from nba.api.queries import Store
+        from nba.api.server import dispatch
+        from nba.data.clips import ClipCatalog
+
+        store = Store(Path(args.local), ClipCatalog(Path(args.clips_db)))
+        return dispatch(store, path, {k: [str(v)] for k, v in params.items()})
+    url = args.api.rstrip("/") + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    request = urllib.request.Request(
+        url, headers={"Accept": "application/json", "User-Agent": "nba-cli/1.0"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def main(argv: list[str] | None = None) -> int:
+    commands = _commands()
+    parser = argparse.ArgumentParser(
+        prog="nba", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--api", default=DEFAULT_API, help=f"API base URL (default {DEFAULT_API}, env NBA_API)"
+    )
+    parser.add_argument(
+        "--local", metavar="SITE_DIR", help="read a locally built site instead of the API"
+    )
+    parser.add_argument(
+        "--clips-db", default="data/clips.sqlite3", help="Film Room index for --local and serve"
+    )
+    parser.add_argument("--json", action="store_true", help="print the raw JSON response")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, (help_text, add_args, _, _) in commands.items():
+        add_args(sub.add_parser(name, help=help_text))
+    g = sub.add_parser("get", help="raw GET of any API path, e.g. /api/players?team=SAS")
+    g.add_argument("path")
+    s = sub.add_parser("serve", help="serve the site and /api locally")
+    s.add_argument("--site-dir", default="output/site")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    s.add_argument("--no-sync", action="store_true", help="don't refresh clips from ESPN")
+    y = sub.add_parser("sync-clips", help="refresh the Film Room index from ESPN")
+    y.add_argument("--days", type=int, default=7)
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+
+    if args.command == "serve":
+        from nba.api.server import serve
+
+        serve(Path(args.site_dir), Path(args.clips_db), args.host, args.port, sync=not args.no_sync)
+        return 0
+    if args.command == "sync-clips":
+        from nba.data.clips import ClipCatalog
+
+        print(f"Stored {ClipCatalog(Path(args.clips_db)).sync(args.days)} Clips")
+        return 0
+    if args.command == "get":
+        url = urllib.parse.urlsplit(args.path)
+        status, data = fetch(
+            args, url.path, {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
+        )
+        render = None
+    else:
+        _, _, request, render = commands[args.command]
+        status, data = fetch(args, *request(args))
+
+    if status != 200 or args.json or render is None:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+    else:
+        print(render(data, args))
+    return 0 if status == 200 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
