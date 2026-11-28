@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from nba.data import store
 from nba.data.client import GAME_FINAL, NBAClient
 from nba.data.games import SHIFT_COLUMNS, ParsedGame, parse_game
 from nba.data.legacy import to_live
@@ -124,26 +125,23 @@ def concat_results(parts: list[pd.DataFrame]) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else _results([])
 
 
+def parser_version(season: int) -> str:
+    """The parser a season's cached tables must have been built with."""
+    legacy = "" if season >= LIVE_FIRST_SEASON else f"_legacy{LEGACY_PARSER_VERSION}"
+    return f"{PARSER_VERSION}{legacy}"
+
+
 def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData | None:
-    """Parse one season. A finished season's parsed tables are cached, so later loads
-    skip both the network and the parsing."""
+    """Parse one season. With a database (``client.db``), a finished season's parsed
+    tables are kept there, so later loads skip both the network and the parsing, and
+    every load (the season in progress too) is written there for querying."""
     finished = season < current_season()
-    version = f"{PARSER_VERSION}" + (
-        "" if season >= LIVE_FIRST_SEASON else f"_legacy{LEGACY_PARSER_VERSION}"
-    )
-    cache = client.cache_dir / "parsed" / f"{season_type}_{season}_v{version}"
-    if finished and (cache / "report.json").exists():
-        report = json.loads((cache / "report.json").read_text())
-        results, shifts = cache / "results.parquet", cache / "shifts.parquet"
-        return SeasonData(
-            events=pd.read_parquet(cache / "events.parquet"),
-            box=pd.read_parquet(cache / "box.parquet"),
-            players=pd.DataFrame(),
-            excluded=report["excluded"],
-            warnings=report["warnings"],
-            results=pd.read_parquet(results) if results.exists() else _results([]),
-            shifts=pd.read_parquet(shifts) if shifts.exists() else _shifts([]),
-        )
+    version = parser_version(season)
+    db = getattr(client, "db", None)
+    if finished and db is not None:
+        cached = load_parsed(db, season, season_type, version)
+        if cached is not None:
+            return cached
 
     events, box, excluded, warnings, games, shifts = [], [], {}, {}, [], []
     complete = True
@@ -172,16 +170,78 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         results=_results(games),
         shifts=_shifts(shifts),
     )
-    # An offline or partial load may be missing games, so it never stands in for the
-    # full season.
-    if finished and complete and not client.offline:
-        cache.mkdir(parents=True, exist_ok=True)
-        data.events.to_parquet(cache / "events.parquet")
-        data.box.to_parquet(cache / "box.parquet")
-        data.results.to_parquet(cache / "results.parquet")
-        data.shifts.to_parquet(cache / "shifts.parquet")
-        (cache / "report.json").write_text(json.dumps({"excluded": excluded, "warnings": warnings}))
+    if db is not None:
+        # An offline or partial load may be missing games, so it never stands in for the
+        # full season; it is still written, so the season in progress can be queried.
+        save_parsed(
+            db,
+            season,
+            season_type,
+            version,
+            finished and complete and not client.offline,
+            {"excluded": excluded, "warnings": warnings},
+            {
+                "events": data.events,
+                "box": data.box,
+                "results": data.results,
+                "shifts": data.shifts,
+            },  # fmt: skip
+        )
     return data
+
+
+PARSED_TABLES = ("events", "box", "results", "shifts")
+
+
+def save_parsed(
+    conn, season: int, season_type: str, version: str, cached: bool, report: dict, tables: dict
+) -> None:
+    """Replace one season's parsed tables in the database. ``cached``: complete, so later
+    loads may use it instead of parsing again."""
+    where, params = "season = ? AND season_type = ?", [season, season_type]
+    for name in PARSED_TABLES:
+        df = tables.get(name)
+        if df is None:
+            continue
+        store.replace(conn, name, df.assign(season=season, season_type=season_type), where, params)
+    registry = pd.DataFrame(
+        {"season": [season], "season_type": [season_type], "version": [version],
+         "cached": [cached], "excluded": [json.dumps(report["excluded"])],
+         "warnings": [json.dumps(report["warnings"])]}
+    )  # fmt: skip
+    store.replace(conn, "seasons_parsed", registry, where, params)
+
+
+def load_parsed(conn, season: int, season_type: str, version: str) -> SeasonData | None:
+    """A finished season's parsed tables, if the database has them from this parser."""
+    if not store.has_table(conn, "seasons_parsed"):
+        return None
+    row = conn.execute(
+        "SELECT version, cached, excluded, warnings FROM seasons_parsed "
+        "WHERE season = ? AND season_type = ?",
+        [season, season_type],
+    ).fetchall()
+    row = row[0] if row else None
+    if row is None or row[0] != version or not row[1]:
+        return None
+    where, params = "season = ? AND season_type = ?", [season, season_type]
+
+    def table(name: str, columns: list[str] | None = None) -> pd.DataFrame | None:
+        if not store.has_table(conn, name):
+            return None
+        df = store.read(conn, f"SELECT * EXCLUDE (season_type) FROM {name} WHERE {where}", params)
+        return df[columns] if columns is not None else df
+
+    results, shifts = table("results", RESULT_COLUMNS), table("shifts", SHIFT_COLUMNS)
+    return SeasonData(
+        events=table("events"),
+        box=table("box"),
+        players=pd.DataFrame(),
+        excluded=json.loads(row[2]),
+        warnings=json.loads(row[3]),
+        results=results if results is not None else _results([]),
+        shifts=shifts if shifts is not None else _shifts([]),
+    )
 
 
 def backfill(client: NBAClient, seasons: Iterable[int], pause: float = 300.0) -> dict[int, dict]:

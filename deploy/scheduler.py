@@ -5,7 +5,7 @@ everyone, rebuild the JSON). The model is refit only when it predates the most r
 October 1, so a season's past ratings never shift mid-season. A failed refit leaves the
 old model in place and is tried again the next night. A failed publish (say, the NBA's
 CDN briefly refusing requests) is retried a few times before giving up until the next
-night. On start it publishes immediately if the site has never been built.
+night. On start it publishes immediately if the site or database has never been built.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ SITE = Path(os.environ.get("SITE_DIR", "/site/current"))
 COMMON = [
     "--cache-dir",
     str(DATA / "nba"),
+    "--db",
+    str(DATA / "nba.duckdb"),
     "--model-dir",
     str(DATA / "models"),
     "--out-dir",
@@ -79,7 +81,7 @@ def next_run(now: dt.datetime) -> dt.datetime:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)
-    if not (SITE / "index.html").exists():
+    if not (SITE / "index.html").exists() or not (DATA / "nba.duckdb").exists():
         nightly(dt.datetime.now(PACIFIC).date())
     while True:
         when = next_run(dt.datetime.now(PACIFIC))

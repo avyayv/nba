@@ -3,7 +3,7 @@
 * Box AvPM comes from the stat projections each player carried into each game: one
   pass of the filters gives every pre-game projection at once.
 * On/off AvPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
-  per date, cached on disk, so the nightly run only adds yesterday's.
+  per date, kept in the database, so the nightly run only adds yesterday's.
 * Both are blended with the career possessions the player had *before* that game.
 
 The model (tuned decay rates, blenders, Box AvPM weights) is the current one applied to
@@ -14,7 +14,6 @@ earlier version of it did say.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -25,15 +24,15 @@ from nba.algorithms.projections import StatParams, feature_grid
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
+from nba.data import store
 
 log = logging.getLogger(__name__)
 
 RECOMPUTE_RECENT_DATES = 3  # late games may have been missing when these were cached
-SAVE_EVERY = 250  # on/off fits between saves, so a long first run can be resumed
 
 
 def compute_history(
-    history, spec: dict, blenders: dict, as_of: pd.Timestamp, cache_dir: Path
+    history, spec: dict, blenders: dict, as_of: pd.Timestamp, db=None
 ) -> pd.DataFrame:
     """One row per (player, game) plus one per player for ``as_of`` (``game_id`` empty)."""
     box = history.box[pd.to_datetime(history.box["game_date"]) <= as_of].reset_index(drop=True)
@@ -91,7 +90,7 @@ def compute_history(
         played = pd.to_numeric(cells[col]).fillna(0)
         cells[side] = played.groupby(cells["player_id"]).cumsum() - played
 
-    onoff = _onoff_snapshots(history, spec, as_of, cache_dir)
+    onoff = _onoff_snapshots(history, spec, as_of, db)
     cells = pd.merge_asof(
         cells.sort_values("date"),
         onoff.sort_values("date"),
@@ -116,20 +115,21 @@ def compute_history(
     return out.drop(columns="row")
 
 
-def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) -> pd.DataFrame:
-    """Fading RAPM as of the end of every game date before ``as_of``."""
+def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, db) -> pd.DataFrame:
+    """Fading RAPM as of the end of every game date before ``as_of``, kept in the
+    database's ``onoff`` table (when there is one) so each night fits only new dates."""
     alpha, half_life = spec["onoff"]["alpha"], spec["onoff"]["half_life_days"]
     table = history.stints.table
     dates = pd.to_datetime(table["game_date"])
     # Where the data starts is part of the key: every snapshot depends on all games before it.
-    path = cache_dir / f"onoff_alpha{alpha:.0f}_hl{half_life:.0f}_from{dates.min():%Y%m%d}.parquet"
+    key = f"alpha{alpha:.0f}_hl{half_life:.0f}_from{dates.min():%Y%m%d}"
     wanted = sorted(d for d in dates.unique() if d < as_of)
 
-    cached = (
-        pd.read_parquet(path)
-        if path.exists()
-        else pd.DataFrame(columns=["date", "player_id", "onoff_o", "onoff_d"])
-    )
+    columns = ["date", "player_id", "onoff_o", "onoff_d"]
+    cached = pd.DataFrame(columns=columns)
+    if db is not None and store.has_table(db, "onoff"):
+        sql = "SELECT date, player_id, onoff_o, onoff_d FROM onoff WHERE key = ?"
+        cached = store.read(db, sql, [key])
     cached["date"] = pd.to_datetime(cached["date"])
     keep = set(cached["date"].unique()) - set(wanted[-RECOMPUTE_RECENT_DATES:])
     cached = cached[cached["date"].isin(keep)]
@@ -152,13 +152,10 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, cache_dir: Path) 
                 }
             )
         )
-        if i % SAVE_EVERY == 0:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            pd.concat([cached, *fresh], ignore_index=True).to_parquet(path)
+        if i % 250 == 0:
             log.info("on/off RAPM: %d of %d dates", i, len(missing))
     snapshots = pd.concat([cached, *fresh], ignore_index=True)
-    if fresh:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        snapshots.to_parquet(path)
+    if fresh and db is not None:
+        store.replace(db, "onoff", snapshots.assign(key=key), "key = ?", [key])
     snapshots["player_id"] = snapshots["player_id"].astype("int64")
     return snapshots

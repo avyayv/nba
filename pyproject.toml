@@ -5,6 +5,7 @@ description = "NBA player impact (RAPM and AvPM, Avyay Plus-Minus, a DARKO-style
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "duckdb>=2.0.1",
     "numpy>=1.26",
     "pandas>=2.2",
     "pyarrow>=15",
