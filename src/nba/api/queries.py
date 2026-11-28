@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nba.data.clips import ClipCatalog, fold
+from nba.data.seasons import parse_season
 from nba.web.teams import what_if
 
 TEAM_NAMES = {
@@ -161,7 +162,8 @@ def resolve_player(s: Store, key: str) -> int:
     raise NotFound(f"no single player matches {key!r}", matches)
 
 
-def player(s: Store, key: str, history: bool = True, games: int = 25) -> dict:
+def player(s: Store, key: str, history: bool = True, games: int = 25, season: str = "") -> dict:
+    """``games`` most recent games, or with ``season`` ("2008-09") that whole season's."""
     pid = resolve_player(s, key)
     try:
         p = s.load(f"players/{pid}.json")
@@ -177,11 +179,19 @@ def player(s: Store, key: str, history: bool = True, games: int = 25) -> dict:
         "d30": row.get("d30"),
         "last": row.get("last"),
         "projections": p["proj"],
-        "games": p["games"][: max(0, int(games))],
+        "seasons": p.get("seasons", []),
+        "games": _games(p["games"], games, season),
     }
     if history:
         out["history"] = p["series"]
     return out
+
+
+def _games(log: list[dict], games: int, season: str) -> list[dict]:
+    if not season:
+        return log[: max(0, int(games))]
+    end_year = parse_season(season)
+    return [g for g in log if g.get("season") == end_year]
 
 
 def movers(s: Store, limit: int = 10) -> dict:
@@ -240,6 +250,33 @@ def team(s: Store, abbr: str, minutes: str = "") -> dict:
                 out["what_if"] = what_if(page, _parse_minutes(page["rotation"], minutes), others)
             return out
     raise NotFound(f"no team {abbr!r}", sorted(t["team"] for t in all_teams))
+
+
+def team_rotations(s: Store, abbr: str, game: str = "") -> dict:
+    """``usage`` (each player's share of games on the floor, minute by minute) and one
+    game's rotation chart: ``game`` is a game id or date (YYYY-MM-DD), newest by default."""
+    abbr = abbr.upper()
+    try:
+        data = s.load(f"rotations/{abbr}.json")
+    except NotFound:
+        raise NotFound(f"no rotations for {abbr!r}", sorted(TEAM_NAMES)) from None
+    games = data["games"]
+    if not games:
+        return {"team": abbr, "usage": [], "games": [], "game": None}
+    pick = games[0]
+    if game:
+        hits = [g for g in games if game in (g["game_id"], g["date"])]
+        if not hits:
+            raise NotFound(f"no {abbr} game {game!r}", [g["date"] for g in games])
+        pick = hits[0]
+    keys = ("game_id", "date", "opp", "home", "result", "pts", "opp_pts")
+    return {
+        "team": abbr,
+        "name": TEAM_NAMES.get(abbr, abbr),
+        "usage": data["usage"],
+        "games": [{k: g[k] for k in keys} for g in games],
+        "game": pick,
+    }
 
 
 def _parse_minutes(rotation: list[dict], spec: str) -> dict[int, float]:

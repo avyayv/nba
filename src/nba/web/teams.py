@@ -408,3 +408,73 @@ def _rank(pages: dict[str, dict], order: list[str]) -> None:
 
 def _r(v, d: int = 2):
     return None if v is None or pd.isna(v) else round(float(v), d)
+
+
+# ---------------------------------------------------------------------- rotations
+
+
+def build_rotations(
+    shifts: pd.DataFrame, results: pd.DataFrame, names: pd.Series, team: str
+) -> dict:
+    """Who was on the floor when, for every game this season, plus how often each player
+    is on the floor in each minute of regulation across those games.
+
+    ``games``: newest first, each with every player's stints as [start, end, margin]
+    (seconds since tip-off). ``usage``: per player, the share of games he was on the
+    floor in each of the 48 minutes."""
+    mine = shifts[shifts["team"] == team]
+    if mine.empty:
+        return {"team": team, "games": [], "usage": []}
+    played = _team_games(results)
+    played = played[(played["team"] == team) & played["game_id"].isin(mine["game_id"])]
+
+    games = []
+    for g in played.itertuples():
+        stints = mine[mine["game_id"] == g.game_id]
+        players = []
+        for pid, s in stints.groupby("player_id"):
+            players.append(
+                {
+                    "id": int(pid),
+                    "name": str(names.get(pid, pid)),
+                    "starter": bool((s["start"] == 0).any()),
+                    "min": _r((s["end"] - s["start"]).sum() / 60, 1),
+                    "stints": [
+                        [_r(a, 1), _r(b, 1), int(m)]
+                        for a, b, m in zip(s["start"], s["end"], s["pm"], strict=True)
+                    ],
+                }
+            )
+        players.sort(key=lambda p: (not p["starter"], p["stints"][0][0], -p["min"]))
+        games.append(
+            {
+                "game_id": g.game_id,
+                "date": g.game_date,
+                "opp": g.opp,
+                "home": bool(g.home),
+                "pts": int(g.pts),
+                "opp_pts": int(g.opp_pts),
+                "result": "W" if g.pts > g.opp_pts else "L",
+                "length": _r(stints["end"].max(), 1),
+                "players": players,
+            }
+        )
+
+    n_games = len(games)
+    edges = np.arange(48) * 60.0
+    usage = []
+    for pid, s in mine.groupby("player_id"):
+        start, end = s["start"].to_numpy()[:, None], s["end"].to_numpy()[:, None]
+        overlap = np.clip(np.minimum(end, edges + 60) - np.maximum(start, edges), 0, 60)
+        share = overlap.sum(axis=0) / (60 * n_games)
+        usage.append(
+            {
+                "id": int(pid),
+                "name": str(names.get(pid, pid)),
+                "gp": int(s["game_id"].nunique()),
+                "mpg": _r((s["end"] - s["start"]).sum() / 60 / s["game_id"].nunique(), 1),
+                "share": [_r(x, 2) for x in share],
+            }
+        )
+    usage.sort(key=lambda u: -sum(u["share"]))
+    return {"team": team, "games": games[::-1], "usage": usage}

@@ -69,6 +69,8 @@ class History:
     stints: Stints  # every stint since FIRST_SEASON (garbage time excluded)
     # final scores of every game, excluded ones too (seasons parsed since this was kept)
     results: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # players' stretches on the floor (seasons parsed since this was kept)
+    shifts: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def players(self) -> pd.DataFrame:
@@ -76,7 +78,7 @@ class History:
 
 
 def load_history(client: NBAClient, since: int = FIRST_SEASON) -> History:
-    boxes, tables, results, dropped = [], [], [], 0.0
+    boxes, tables, results, shifts, dropped = [], [], [], [], 0.0
     for season in range(since, current_season() + 1):
         data = load_seasons([season], "regular", client)
         for game_id, errors in data.excluded.items():
@@ -85,6 +87,8 @@ def load_history(client: NBAClient, since: int = FIRST_SEASON) -> History:
         boxes.append(data.box)
         tables.append(stints.table)
         results.append(data.results)
+        if len(data.shifts):
+            shifts.append(data.shifts)
         dropped += stints.dropped_points
         log.info("%s: %d games", format_season(season), data.n_games)
     box = pd.concat(boxes, ignore_index=True)
@@ -94,6 +98,7 @@ def load_history(client: NBAClient, since: int = FIRST_SEASON) -> History:
         box=box,
         stints=Stints(pd.concat(tables, ignore_index=True), players, dropped),
         results=concat_results(results),
+        shifts=pd.concat(shifts, ignore_index=True) if shifts else pd.DataFrame(),
     )
 
 

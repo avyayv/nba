@@ -146,6 +146,40 @@ def _what_if_text(d: dict, w: dict) -> str:
     )
 
 
+def _rotation_text(d: dict, usage: bool) -> str:
+    """One character per minute; quarters split by │."""
+
+    def by_quarter(cells: list[str]) -> str:
+        return "│".join("".join(cells[q : q + 12]) for q in range(0, len(cells), 12))
+
+    if usage:
+        shades = " ░▒▓█"
+        rows = [
+            f"{u['name'][:22]:<22} {u['mpg']:>4.1f}  "
+            + by_quarter([shades[min(4, round(x * 4))] for x in u["share"]])
+            for u in d["usage"]
+        ]
+        return f"{d['name']}: share of games on the floor, minute by minute\n" + "\n".join(rows)
+    g = d["game"]
+    if not g:
+        return "no games yet"
+    minutes = max(48, int(-(-g["length"] // 60)))
+    head = (
+        f"{d['name']} {'vs' if g['home'] else '@'} {g['opp']}  {g['date']}  "
+        f"{g['result']} {g['pts']}-{g['opp_pts']}"
+    )
+
+    def seconds_on(stints: list, m: int) -> float:
+        return sum(max(0, min(b, (m + 1) * 60) - max(a, m * 60)) for a, b, _ in stints)
+
+    rows = []
+    for p in g["players"]:
+        on = ["█" if seconds_on(p["stints"], m) >= 30 else "·" for m in range(minutes)]
+        pm = sum(x for *_, x in p["stints"])
+        rows.append(f"{p['name'][:22]:<22} {p['min']:>4.1f} {pm:+4d}  {by_quarter(on)}")
+    return head + "\n" + "\n".join(rows)
+
+
 # ------------------------------------------------------------------ commands
 
 
@@ -231,10 +265,11 @@ def _commands() -> dict:
             lambda p: (
                 p.add_argument("key", help="id or name, e.g. wembanyama"),
                 p.add_argument("--games", type=int, default=10),
+                p.add_argument("--season", help="that season's whole game log, e.g. 2008-09"),
             ),  # fmt: skip
             lambda a: (
                 f"/api/players/{urllib.parse.quote(a.key)}",
-                {"history": "false", "games": a.games},
+                {"history": "false", "games": a.games, "season": a.season},
             ),
             _show_player,
         ),
@@ -283,6 +318,16 @@ def _commands() -> dict:
             ),
             lambda a: (f"/api/teams/{a.abbr.upper()}", {"minutes": a.minutes}),
             lambda d, a: _team_text(d),
+        ),
+        "rotation": (
+            "who was on the floor when, one game (or --usage for the season)",
+            lambda p: (
+                p.add_argument("abbr"),
+                p.add_argument("--game", help="date (YYYY-MM-DD) or game id; newest by default"),
+                p.add_argument("--usage", action="store_true", help="season minute-by-minute"),
+            ),
+            lambda a: (f"/api/teams/{a.abbr.upper()}/rotations", {"game": a.game}),
+            lambda d, a: _rotation_text(d, a.usage),
         ),
         "rapm": (
             "single-season RAPM",
@@ -396,9 +441,18 @@ def _show_player(d: dict, a) -> str:
         }
         for g in d["games"]
     ]
+    pct = lambda v: "–" if v is None else f"{100 * v:.1f}"  # noqa: E731
+    seasons = table(
+        d.get("seasons", []),
+        [("season", "Season"), ("team", "Tm"), ("gp", "GP"), ("min", "Min"), ("pts", "Pts"),
+         ("reb", "Reb"), ("ast", "Ast"), ("ts_pct", "TS%"), ("avpm", "AvPM"), ("rapm", "RAPM")],
+        {**SIGNED, "ts_pct": pct},
+    )  # fmt: skip
     return (
         head
-        + "\nProjected Box Score\n"
+        + "\nSeasons\n"
+        + seasons
+        + "\n\nProjected Box Score\n"
         + table(
             proj,
             [("stat", "Stat"), ("proj", "Proj"), ("league", "League"), ("pctile", "Pctl")],
