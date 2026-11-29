@@ -171,7 +171,7 @@ def _team_text(d: dict) -> str:
             ("starts", "GS"), ("avpm", "AvPM"), ("impact", "Team Pts"), ("on", "On"),
             ("off", "Off")]  # fmt: skip
     one = {"on": lambda v: sg(v, 1), "off": lambda v: sg(v, 1)}
-    out += ["", "Rotation (minutes from the last 5 games)", table(rotation, cols,
+    out += ["", "Rotation (each player's last 5 games available)", table(rotation, cols,
             {**SIGNED, **one})]  # fmt: skip
     if d["lineups"]:
         units = [{**u, "unit": ", ".join(n.split()[-1] for n in u["names"])} for u in d["lineups"]]

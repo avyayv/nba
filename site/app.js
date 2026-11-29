@@ -405,7 +405,7 @@ async function teamsView() {
   const max = Math.max(...teams.map((t) => Math.abs(t.net)));
   const rec = (t) => (t.w == null ? "–" : `${t.w}-${t.l}`);
   const proj = (t) => (t.proj ? `${Math.round(t.proj.w)}-${Math.round(t.proj.l)}` : "–");
-  app.innerHTML = `<section class="p"><h2>Team Ratings ${info("Player AvPM × minutes over the last 5 games. 1 point ≈ 2.7 wins.")}</h2>
+  app.innerHTML = `<section class="p"><h2>Team Ratings ${info("Player AvPM × each player's minutes over his last 5 games available. 1 point ≈ 2.7 wins.")}</h2>
     <div class="scroll"><table class="t" id="teams"><thead><tr><th>#</th><th class="l">Team</th><th class="l hide-sm"></th><th>Rating</th><th class="l pre hide-sm">${" ".repeat(10)}−│+</th><th>Off</th><th>Def</th>
       <th>W-L</th><th>Proj</th><th class="hide-sm">L10</th><th class="hide-sm">Strk</th><th class="hide-sm">Act Net</th><th class="l hide-sm">Top Three</th></tr></thead>
     <tbody>${teams.map((t, i) => {
@@ -456,7 +456,7 @@ async function teamView(abbr, tab = "overview", query = "") {
           <div><dt>MARGIN</dt><dd class="${tone(r.margin)}">${sg(r.margin, 1)}</dd></div><div><dt>PACE</dt><dd>${fx(a.pace)}</dd></div>
           <div><dt>ORTG</dt><dd>${fx(a.ortg)} ${rk(a.ortg_rank)}</dd></div><div><dt>DRTG</dt><dd>${fx(a.drtg)} ${rk(a.drtg_rank)}</dd></div>
           <div><dt>NET</dt><dd class="${tone(a.net)}">${sg(a.net, 1)} ${rk(a.net_rank)}</dd></div><div><dt>PACE OF</dt><dd>${fx(t.wins, 0)} W</dd></div></dl></section>
-        <section class="p"><h2>Four Factors</h2><div class="scroll"><table class="t">
+        <section class="p"><h2>Four Factors ${info("eFG%: (FG + 0.5 × 3P) / FGA. TOV%: turnovers per possession, team turnovers included, as NBA.com counts them. ORB%: offensive rebounds / (yours + their defensive rebounds) and FT/FGA: free throws made per shot, as Basketball-Reference counts them.")}</h2><div class="scroll"><table class="t">
           <thead><tr><th class="l"></th><th>Team</th><th></th><th></th><th>Opp</th><th></th><th></th></tr></thead>
           <tbody>${factor("eFG%", "efg")}${factor("TOV%", "tov")}${factor("ORB%", "orb")}${factor("FT/FGA", "ftr")}</tbody></table></div></section>
         <section class="p"><h2>Top Contributors <span class="ctl"><a class="tabs" href="#/teams/${t.team}/minutes"><button type="button" tabindex="-1">Minutes</button></a></span></h2><table class="t"><tbody>
@@ -491,7 +491,7 @@ async function teamView(abbr, tab = "overview", query = "") {
         <td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="hide-sm ${tone(p.o)}">${sg(p.o)}</td><td class="hide-sm ${tone(p.d)}">${sg(p.d)}</td>
         <td class="big" data-imp="${p.id}"></td><td class="hide-sm ${few || tone(p.on)}">${sg(p.on, 1)}</td><td class="hide-sm ${few || tone(p.off)}">${sg(p.off, 1)}</td><td class="${few || tone(diff)}">${sg(diff, 1)}</td></tr>`;
     };
-    app.innerHTML = `${hero}<section class="p"><h2>Minutes ${info("Minutes from the last 5 games (missed = 0). Edit them to try a lineup; everyone else rescales to 240.")}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
+    app.innerHTML = `${hero}<section class="p"><h2>Minutes ${info("Each player's average over his last 5 games available (injuries skipped), fitted to 240. Edit them to try a lineup; everyone else adjusts to fill 240.")}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
       <p class="whatif" id="whatif"></p><div class="scroll"><table class="t" id="rotation">
       <thead><tr><th class="l">Player</th><th>Min</th><th class="hide-sm"></th><th class="l hide-sm">Last 5 →</th><th class="hide-sm">Szn</th><th>AvPM</th><th class="hide-sm">Off</th><th class="hide-sm">Def</th>
         <th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th><th class="hide-sm" title="Team net per 100 possessions with him on the floor">Net On</th><th class="hide-sm" title="Team net per 100 possessions with him off the floor">Net Off</th><th title="Net on minus net off; grey under 150 possessions">On−Off</th></tr></thead>
@@ -613,9 +613,23 @@ async function rotationTab(t, hero) {
   document.getElementById("rgame").addEventListener("change", (e) => { state.game = e.target.value; draw(); });
 }
 
+// Stretch or shrink minutes (Map id -> min) to add up to room, each player taking a
+// share of the gap in proportion to m × (48 − m). Mirrors fill_minutes() in teams.py.
+function fillMinutes(mins, room) {
+  const m = new Map([...mins].map(([id, v]) => [id, Math.min(48, Math.max(0, v))]));
+  for (let i = 0; i < 20; i++) {
+    const gap = room - [...m.values()].reduce((s, v) => s + v, 0);
+    const total = [...m.values()].reduce((s, v) => s + v * (48 - v), 0);
+    if (Math.abs(gap) < 1e-6 || total <= 0) break;
+    const step = new Map([...m].map(([id, v]) => [id, Math.min(48, Math.max(0, v + (gap * v * (48 - v)) / total))]));
+    step.forEach((v, id) => m.set(id, v));
+  }
+  return m;
+}
+
 // What-if minutes on a team page. Players given minutes keep them; everyone else who is
-// playing grows or shrinks in proportion to fill the rest of the 240 (if the set minutes
-// alone pass 240, all scale down together). Mirrors what_if() in src/nba/web/teams.py.
+// playing fills the rest of the 240 with fillMinutes (if the set minutes alone pass 240,
+// all scale down together). Mirrors what_if() in src/nba/web/teams.py.
 function whatIf(t, teams, query) {
   const base = new Map(t.rotation.map((p) => [p.id, p.min || 0]));
   const byId = new Map(t.rotation.map((p) => [p.id, p]));
@@ -627,10 +641,8 @@ function whatIf(t, teams, query) {
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const minutes = () => {
     const locked = [...set.values()].reduce((s, m) => s + clamp(m, 0, 48), 0);
-    const free = [...base].filter(([id, m]) => !set.has(id) && m > 0);
-    const freeSum = free.reduce((s, [, m]) => s + m, 0);
-    const scale = freeSum ? Math.max(240 - locked, 0) / freeSum : 0;
-    const out = new Map([...base].map(([id, m]) => [id, set.has(id) ? clamp(set.get(id), 0, 48) : m > 0 ? m * scale : 0]));
+    const free = fillMinutes(new Map([...base].filter(([id, m]) => !set.has(id) && m > 0)), Math.max(240 - locked, 0));
+    const out = new Map([...base].map(([id]) => [id, set.has(id) ? clamp(set.get(id), 0, 48) : free.get(id) || 0]));
     const total = [...out.values()].reduce((s, m) => s + m, 0);
     if (total > 0) out.forEach((m, id) => out.set(id, (m * 240) / total));
     return out;
@@ -656,7 +668,7 @@ function whatIf(t, teams, query) {
       input.classList.toggle("set", set.has(id));
       const p = byId.get(id), imp = (p.avpm * m) / 48;
       const bar = document.querySelector(`[data-bar="${id}"]`);
-      bar.innerHTML = m > 0 ? blocks(m / maxMin, 6) : `<span class="tabs"><button type="button" data-back="${id}" title="${Math.round(p.mpg || 0)} min, his season average">Bring Back</button></span>`;
+      bar.innerHTML = m > 0 ? blocks(m / maxMin, 6) : `<span class="tabs"><button type="button" data-back="${id}" title="${Math.round(p.base || p.mpg || 0)} min, his usual minutes when available">Bring Back</button></span>`;
       const cell = document.querySelector(`[data-imp="${id}"]`);
       cell.textContent = sg(imp); cell.className = `big ${tone(imp)}`;
     }
@@ -685,7 +697,7 @@ function whatIf(t, teams, query) {
     const b = e.target.closest("[data-back]");
     if (!b) return;
     const p = byId.get(+b.dataset.back);
-    set.set(p.id, Math.round(p.mpg || 0));
+    set.set(p.id, Math.round(p.base || p.mpg || 0));
     draw();
   });
   $("reset").addEventListener("click", () => { set.clear(); draw(); });
@@ -905,7 +917,7 @@ async function gameView(id, tab = "overview") {
       <thead><tr><th class="l">Player</th><th>Min</th><th>Pts</th><th>Reb</th><th>Ast</th><th class="hide-sm">Stl</th><th class="hide-sm">Blk</th><th class="hide-sm">TO</th><th class="hide-sm">FG</th><th class="hide-sm">3P</th><th class="hide-sm">FT</th><th>+/−</th><th>AvPM</th></tr></thead>
       <tbody>${played.map(line).join("")}${dnp}</tbody></table></div></section>`;
   };
-  const expected = (s) => `<section class="p"><h2>${esc(s.city)} ${esc(s.name)} ${info("Minutes from the last 5 games, with anyone out removed and the rest scaled to 240.")}</h2><table class="t cols">
+  const expected = (s) => `<section class="p"><h2>${esc(s.city)} ${esc(s.name)} ${info("Each player's average over his last 5 games available, with anyone out tonight removed and the rest fitted to 240.")}</h2><table class="t cols">
     <colgroup><col><col style="width:80px"><col style="width:80px"><col style="width:96px"></colgroup>
     <thead><tr><th class="l">Player</th><th>Min</th><th>AvPM</th><th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th></tr></thead><tbody>
     ${s.strength.rotation.map((p) => `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td>${fx(p.min)}</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="big ${tone(p.avpm)}">${sg((p.avpm * p.min) / 48)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="4">No Rotation Yet</td></tr>`}</tbody></table></section>`;

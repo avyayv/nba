@@ -129,9 +129,13 @@ def build_site(
     results = history.results
     if len(results):
         results = results[results["game_id"].map(season_of) == season]
+    dnps = history.dnps
+    if len(dnps):
+        dnps = dnps[dnps["game_id"].map(season_of) == season]
     summary, team_pages = build_teams(
-        current, history.box[this_season], stints[stints["season"] == season], results
-    )
+        current, history.box[this_season], stints[stints["season"] == season], results,
+        dnps,
+    )  # fmt: skip
     pages["teams.json"] = summary
     shifts = history.shifts
     if len(shifts):

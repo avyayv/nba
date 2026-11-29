@@ -88,7 +88,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("/api/distribution", "Rotation players per point of AvPM.", Q.distribution),
     Endpoint(
         "/api/teams",
-        "Team ratings (roster AvPM weighted by last-5-game minutes), records, projections.",
+        "Team ratings (roster AvPM weighted by recent minutes), records, projections.",
         Q.teams,
     ),
     Endpoint(
