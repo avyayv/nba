@@ -316,6 +316,9 @@ async function playerView(id, tab = "overview", query = "") {
           <div><dt>BOX O</dt><dd class="${tone(n.box_o)}">${sg(n.box_o)}</dd></div><div><dt>BOX D</dt><dd class="${tone(n.box_d)}">${sg(n.box_d)}</dd></div>
           <div><dt>ON/OFF O</dt><dd class="${tone(n.onoff_o)}">${sg(n.onoff_o)}</dd></div><div><dt>ON/OFF D</dt><dd class="${tone(n.onoff_d)}">${sg(n.onoff_d)}</dd></div>
           <div><dt>POSS</dt><dd>${int(n.poss)}</dd></div><div><dt>LAST</dt><dd>${row.last ? day(row.last) : "–"}</dd></div></dl></section>
+        ${n.injury_return ? `<section class="p"><h2>Injury return</h2>
+          <p>${esc(n.injury_return.last_reported_reason || "Injury-coded absence")} <span class="dim">· last recorded box-score reason</span></p>
+          ${n.injury_return.status === "awaiting_return" ? `<p>No subsequent appearance recorded. No return adjustment applied.</p>` : `<p>${int(n.injury_return.appearances_since)} appearances since return · adjustment included in BOX O: ${sg(n.injury_return.box_offense_adjustment)}, BOX D: ${sg(n.injury_return.box_defense_adjustment)}.</p><p class="dim">Based on recent role and box rates, not a diagnosis-specific penalty. On/off weights are unchanged.</p>`}</section>` : ""}
         <section class="p"><h2>Weights ${info("More career possessions → more weight on on/off.")}</h2><div class="wt">
           ${weights("OFFENSE", n.o, n.box_o, n.onoff_o, n.wo)}${weights("DEFENSE", n.d, n.box_d, n.onoff_d, n.wd)}</div></section>
       </div>
