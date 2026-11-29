@@ -6,8 +6,10 @@ the NBA sent, downloaded once. Everything built from them lives here:
     seasons_parsed  which seasons are parsed, with which parser, and the games excluded
     events          every play with both lineups, points and possession credit
     box             every player-game box score line, with on-court possessions
-    results         every game's final score (from 2026-27 on; see the ``games`` view)
+    results         every game's final score and team turnovers (from 2026-27 on; see the
+                    ``games`` view)
     shifts          every stretch a player spent on the floor (from 2026-27 on)
+    dnps            who didn't play in each game, and why (from 2026-27 on)
     onoff           on/off RAPM as of each game date
     rapm            each season's RAPM leaderboard
     -- written by each publish:

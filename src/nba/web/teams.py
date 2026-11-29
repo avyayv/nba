@@ -1,11 +1,16 @@
 """Team pages: ratings from each roster's AvPM, plus how the team has actually played.
 
 Rating. A team's rating is its players' AvPM weighted by the minutes each is expected to
-play, centred so the average team is zero. Expected minutes are each player's average
-over the team's last ``RECENT_GAMES`` games, a missed game counting as zero, so the
-rating follows the rotation the team is using now (injuries, trades, a new starter).
-A player who joined the team inside that window is averaged over the games since he
-arrived. The minutes are then scaled to a 240-minute game.
+play, centred so the average team is zero. A player's baseline minutes are his average
+over his last ``RECENT_GAMES`` games for the team that he was available for: games he
+missed (hurt, resting, in the G League, not with the team) are skipped, while a
+coach's-decision DNP counts as zero. So a star back from four games out is at his
+usual minutes, not a fifth of them. He is expected to play his baseline if he was
+available for the team's latest game, and nothing if not (still out), so the rating
+follows the rotation the team is using now; game pages then use who is active that
+night. The minutes are then fitted to a 240-minute game (``fill_minutes``). For
+seasons without DNP data
+(before 2026-27), any game a player didn't play counts as missed.
 
 Everything else is this season as played: record, points per 100 possessions, the four
 factors, five-man lineups and each player's on/off, from the box scores and the
@@ -18,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from nba.algorithms.stints import DEF_COLS, OFF_COLS
+from nba.data.games import coachs_decision
 
 RECENT_GAMES = 5
 TEAM_MINUTES = 240
@@ -28,20 +34,25 @@ LINEUP_MIN_POSS = 20
 
 
 def build_teams(
-    current: pd.DataFrame, box: pd.DataFrame, stints: pd.DataFrame, results: pd.DataFrame
+    current: pd.DataFrame,
+    box: pd.DataFrame,
+    stints: pd.DataFrame,
+    results: pd.DataFrame,
+    dnps: pd.DataFrame | None = None,
 ) -> tuple[list[dict], dict[str, dict]]:
     """``current``: players indexed by id (name, team, avpm, o_avpm, d_avpm,
-    games_this_season). ``box``, ``stints`` and ``results``: this season only.
+    games_this_season). ``box``, ``stints``, ``results`` and ``dnps`` (who didn't play
+    and why, games.DNP_COLUMNS): this season only.
 
     Returns (summary of every team, sorted best first; each team's full page)."""
     results = results if len(results) else _results_from_box(box)
     games = _team_games(results)
     names = box.groupby("player_id")["name"].last()
-    factors = _factors(box)
+    factors = _factors(box, results)
 
     pages = {}
     for team, roster in current[current["games_this_season"] > 0].groupby("team"):
-        rotation = _rotation(team, roster, box)
+        rotation = _rotation(team, roster, box, dnps)
         o = float((rotation["o_avpm"] * rotation["share"] / 48).sum())
         d = float((rotation["d_avpm"] * rotation["share"] / 48).sum())
         played = games[games["team"] == team]
@@ -104,19 +115,37 @@ def projection(net: float, won: int, lost: int) -> tuple[float, dict]:
     return _r(win_pct * GAMES_PER_SEASON, 1), proj
 
 
+def fill_minutes(minutes: dict, room: float = TEAM_MINUTES) -> dict:
+    """Stretch or shrink players' minutes to add up to ``room``. Each player takes a
+    share of the gap in proportion to m * (48 - m), so a 37-minute star moves less than
+    the players around him, and nobody passes 0 or 48. The site's team page does the
+    same. (Predicting each game's minutes from the games before, given who was active,
+    on 2024-25 and 2025-26: MAE 5.05 minutes, against 5.23 scaling everyone in
+    proportion; for 30-minute players 4.57 against 5.07.)"""
+    m = {k: min(max(float(v), 0.0), 48.0) for k, v in minutes.items()}
+    for _ in range(20):  # a few rounds, as players stop at 0 or 48
+        gap = room - sum(m.values())
+        weights = {k: v * (48.0 - v) for k, v in m.items()}
+        total = sum(weights.values())
+        if abs(gap) < 1e-6 or total <= 0:
+            break
+        m = {k: min(max(v + gap * weights[k] / total, 0.0), 48.0) for k, v in m.items()}
+    return m
+
+
 def what_if(page: dict, minutes: dict[int, float], other_nets: list[float]) -> dict:
     """The team's rating with some players' minutes set by hand.
 
-    Set players keep their minutes; everyone else who is playing shrinks or grows in
-    proportion to fill the rest of the 240. (If the set minutes alone pass 240, all are
-    scaled down together.) The site's team page does the same in the browser."""
+    Set players keep their minutes; everyone else who is playing fills the rest of the
+    240 (``fill_minutes``). (If the set minutes alone pass 240, all are scaled down
+    together.) The site's team page does the same in the browser."""
     rows = page["rotation"]
     base = {r["id"]: r["min"] or 0.0 for r in rows}
     locked = {pid: min(max(float(m), 0.0), 48.0) for pid, m in minutes.items()}
     free = {pid: m for pid, m in base.items() if pid not in locked and m > 0}
     room = max(TEAM_MINUTES - sum(locked.values()), 0.0)
-    scale = room / sum(free.values()) if free else 0.0
-    new = {pid: locked.get(pid, free.get(pid, 0.0) * scale) for pid in base}
+    free = fill_minutes(free, room) if free else {}
+    new = {pid: locked.get(pid, free.get(pid, 0.0)) for pid in base}
     total = sum(new.values())
     if total > 0:
         new = {pid: m * TEAM_MINUTES / total for pid, m in new.items()}
@@ -150,24 +179,37 @@ def what_if(page: dict, minutes: dict[int, float], other_nets: list[float]) -> d
 # ---------------------------------------------------------------------------- rotation
 
 
-def _rotation(team: str, roster: pd.DataFrame, box: pd.DataFrame) -> pd.DataFrame:
-    """Roster with ``recent`` (minutes per game over the last few team games, a missed
-    game counting as zero), ``share`` (the same scaled to 240) and per-game detail."""
+def _rotation(
+    team: str, roster: pd.DataFrame, box: pd.DataFrame, dnps: pd.DataFrame | None
+) -> pd.DataFrame:
+    """Roster with ``base`` (minutes per game over his last few games available, see the
+    module docstring), ``recent`` (base, or 0 if he missed the latest game), ``share``
+    (recent scaled to 240) and per-game detail."""
     mine = box[box["team"] == team]
     dates = mine.groupby("game_id")["game_date"].first().sort_values()
-    window = list(dates.index[-RECENT_GAMES:])
+    games = list(dates.index)
+    window = games[-RECENT_GAMES:]
     joined = mine.groupby("player_id")["game_date"].min()
     minutes = mine.pivot_table(index="player_id", columns="game_id", values="minutes")
     starts = mine.pivot_table(index="player_id", columns="game_id", values="starter")
+    # Coach's-decision DNPs; without DNP data, every game not played counts as missed.
+    benched = set()
+    if dnps is not None and len(dnps):
+        coach = dnps[dnps["reason"].map(coachs_decision)]
+        benched = set(zip(coach["game_id"], coach["player_id"], strict=True))
 
     rows = []
     for pid in roster.index:
-        since = [g for g in window if dates[g] >= joined.get(pid, "9999")]
-        recent = [_get(minutes, pid, g) for g in since]
+        since = [g for g in games if dates[g] >= joined.get(pid, "9999")]
+        available = [g for g in since if _get(minutes, pid, g) is not None or (g, pid) in benched]
+        last = available[-RECENT_GAMES:]
+        base = sum(_get(minutes, pid, g) or 0.0 for g in last) / len(last) if last else 0.0
+        since = [g for g in window if g in since]
         rows.append(
             {
                 "player_id": pid,
-                "recent": sum(m or 0.0 for m in recent) / len(since) if since else 0.0,
+                "base": base,
+                "recent": base if available and available[-1] == games[-1] else 0.0,
                 "last_minutes": [_get(minutes, pid, g) for g in window],
                 "starts": int(sum(bool(_get(starts, pid, g)) for g in since)),
                 "season_mpg": float(minutes.loc[pid].mean()) if pid in minutes.index else 0.0,
@@ -175,8 +217,8 @@ def _rotation(team: str, roster: pd.DataFrame, box: pd.DataFrame) -> pd.DataFram
             }
         )
     out = roster.join(pd.DataFrame(rows).set_index("player_id"))
-    total = out["recent"].sum()
-    out["share"] = out["recent"] * (TEAM_MINUTES / total) if total > 0 else 0.0
+    share = fill_minutes(out.loc[out["recent"] > 0, "recent"].to_dict())
+    out["share"] = pd.Series(share, dtype=float).reindex(out.index).fillna(0.0)
     return out.sort_values(["share", "avpm"], ascending=False)
 
 
@@ -197,6 +239,7 @@ def _rotation_rows(rotation: pd.DataFrame, stints: pd.DataFrame, team: str) -> l
                 "id": int(pid),
                 "name": r["name"],
                 "min": _r(r["share"], 1),
+                "base": _r(r["base"], 1),
                 "last": [None if m is None else _r(m, 1) for m in r["last_minutes"]],
                 "starts": r["starts"],
                 "mpg": _r(r["season_mpg"], 1),
@@ -292,11 +335,13 @@ def _lineups(stints: pd.DataFrame, team: str, names: pd.Series) -> list[dict]:
 # --------------------------------------------------------------- box: team totals
 
 
-def _factors(box: pd.DataFrame) -> dict[str, dict]:
+def _factors(box: pd.DataFrame, results: pd.DataFrame) -> dict[str, dict]:
     """Per 100 possessions, pace and the four factors, for and against, with league
-    ranks (1 = best: high offense, low defense)."""
+    ranks (1 = best: high offense, low defense). Turnovers include those charged to
+    the team (shot-clock violations, ...), as NBA.com counts them."""
     sums = ["minutes", "off_poss", "pts", "fg2m", "fg2a", "fg3m", "fg3a", "ftm", "tov", "oreb"]
     games = box.groupby(["game_id", "team"])[[*sums, "dreb"]].sum().reset_index()
+    games["tov"] += _team_turnovers(games, results)
     opp = games.rename(columns={"team": "opp"})
     games = games.merge(opp, on="game_id", suffixes=("", "_opp"))
     games = games[games["team"] != games["opp"]]
@@ -338,6 +383,19 @@ def _factors(box: pd.DataFrame) -> dict[str, dict]:
                 entry[f"{k}_rank"] = int(table[k].rank(ascending=ascending, method="min")[team])
         out[team] = entry
     return out
+
+
+def _team_turnovers(games: pd.DataFrame, results: pd.DataFrame) -> pd.Series:
+    """Turnovers charged to the team in each (game_id, team) row of ``games``; 0 where
+    the results don't record them."""
+    if "home_team_tov" not in results:
+        return pd.Series(0.0, index=games.index)
+    by_team = pd.concat(
+        results[["game_id", side, f"{side}_team_tov"]].set_axis(["game_id", "team", "n"], axis=1)
+        for side in ("home", "away")
+    )
+    n = games[["game_id", "team"]].merge(by_team, how="left")["n"]
+    return pd.Series(pd.to_numeric(n, errors="coerce").fillna(0).to_numpy(), index=games.index)
 
 
 # ------------------------------------------------------------------------ results

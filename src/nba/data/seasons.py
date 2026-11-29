@@ -34,7 +34,7 @@ import pandas as pd
 
 from nba.data import store
 from nba.data.client import GAME_FINAL, NBAClient
-from nba.data.games import SHIFT_COLUMNS, ParsedGame, parse_game
+from nba.data.games import DNP_COLUMNS, SHIFT_COLUMNS, ParsedGame, parse_game
 from nba.data.legacy import to_live
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,12 @@ LEGACY_PARSER_VERSION = 2  # the same, for seasons rebuilt from stats.nba.com (l
 NEVER_PLAYED = {"0021201214"}
 
 
-RESULT_COLUMNS = ["game_id", "game_date", "home", "away", "home_pts", "away_pts"]
+# home_team_tov/away_team_tov: turnovers charged to the team, not a player (missing for
+# seasons parsed before they were kept, and for stats.nba.com seasons).
+RESULT_COLUMNS = [
+    "game_id", "game_date", "home", "away", "home_pts", "away_pts", "home_team_tov",
+    "away_team_tov",
+]  # fmt: skip
 
 
 @dataclass
@@ -60,11 +65,14 @@ class SeasonData:
     players: pd.DataFrame  # player_id -> name, team (most recent), games
     excluded: dict[str, list[str]] = field(default_factory=dict)  # game_id -> errors
     warnings: dict[str, list[str]] = field(default_factory=dict)  # game_id -> warnings
-    # Every game's final score, excluded games included: game_id, game_date, home, away,
-    # home_pts, away_pts. Empty for seasons cached before it was kept.
+    # Every game's final score, excluded games included (RESULT_COLUMNS). Empty for
+    # seasons cached before it was kept.
     results: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=RESULT_COLUMNS))
     # Every player's stretches on the floor (games.SHIFT_COLUMNS), usable games only.
     shifts: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHIFT_COLUMNS))
+    # Who didn't play in each usable game, and why (games.DNP_COLUMNS); empty for
+    # seasons parsed before it was kept and for stats.nba.com seasons.
+    dnps: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=DNP_COLUMNS))
 
     @property
     def n_games(self) -> int:
@@ -117,6 +125,7 @@ def load_seasons(seasons: Iterable[int], season_type: str, client: NBAClient) ->
         warnings={k: v for p in parts for k, v in p.warnings.items()},
         results=concat_results([p.results for p in parts]),
         shifts=_shifts([p.shifts for p in parts]),
+        dnps=_dnps([p.dnps for p in parts]),
     )
 
 
@@ -143,7 +152,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         if cached is not None:
             return cached
 
-    events, box, excluded, warnings, games, shifts = [], [], {}, {}, [], []
+    events, box, excluded, warnings, games, shifts, dnps = [], [], {}, {}, [], [], []
     complete = True
     for game_id, game in _games(season, season_type, client):
         if game is None:
@@ -158,6 +167,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         events.append(game.events)
         box.append(game.box)
         shifts.append(game.shifts)
+        dnps.append(game.dnps)
     if not events:
         return None
 
@@ -169,6 +179,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         warnings=warnings,
         results=_results(games),
         shifts=_shifts(shifts),
+        dnps=_dnps(dnps),
     )
     if db is not None:
         # An offline or partial load may be missing games, so it never stands in for the
@@ -185,12 +196,13 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
                 "box": data.box,
                 "results": data.results,
                 "shifts": data.shifts,
+                "dnps": data.dnps,
             },  # fmt: skip
         )
     return data
 
 
-PARSED_TABLES = ("events", "box", "results", "shifts")
+PARSED_TABLES = ("events", "box", "results", "shifts", "dnps")
 
 
 def save_parsed(
@@ -230,9 +242,10 @@ def load_parsed(conn, season: int, season_type: str, version: str) -> SeasonData
         if not store.has_table(conn, name):
             return None
         df = store.read(conn, f"SELECT * EXCLUDE (season_type) FROM {name} WHERE {where}", params)
-        return df[columns] if columns is not None else df
+        return df.reindex(columns=columns) if columns is not None else df
 
     results, shifts = table("results", RESULT_COLUMNS), table("shifts", SHIFT_COLUMNS)
+    dnps = table("dnps", DNP_COLUMNS)
     return SeasonData(
         events=table("events"),
         box=table("box"),
@@ -241,6 +254,7 @@ def load_parsed(conn, season: int, season_type: str, version: str) -> SeasonData
         warnings=json.loads(row[3]),
         results=results if results is not None else _results([]),
         shifts=shifts if shifts is not None else _shifts([]),
+        dnps=dnps if dnps is not None else _dnps([]),
     )
 
 
@@ -285,14 +299,23 @@ def backfill(client: NBAClient, seasons: Iterable[int], pause: float = 300.0) ->
 
 
 def _results(games: list[ParsedGame]) -> pd.DataFrame:
-    rows = [(g.game_id, g.game_date, g.home, g.away, *g.final) for g in games]
-    return pd.DataFrame(rows, columns=RESULT_COLUMNS)
+    rows = [(g.game_id, g.game_date, g.home, g.away, *g.final, *g.team_tov) for g in games]
+    return pd.DataFrame(rows, columns=RESULT_COLUMNS).astype(
+        {"home_team_tov": "Int64", "away_team_tov": "Int64"}
+    )
 
 
 def _shifts(parts: list[pd.DataFrame]) -> pd.DataFrame:
     parts = [p for p in parts if len(p)]
     if not parts:
         return pd.DataFrame(columns=SHIFT_COLUMNS)
+    return pd.concat(parts, ignore_index=True)
+
+
+def _dnps(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return pd.DataFrame(columns=DNP_COLUMNS)
     return pd.concat(parts, ignore_index=True)
 
 

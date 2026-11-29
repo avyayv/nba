@@ -223,10 +223,14 @@ Not reproduced:
 ### Team ratings
 
 A team's rating is its players' AvPM weighted by the minutes each plays, centred so the
-average team is zero, and worth about 2.7 wins per point over a season. The minutes come
-from the team's last five games, a missed game counting as zero, so the rating follows
-the rotation in use now: an injured starter drops out, a new arrival counts from the
-games since he joined. They are scaled to 240 a game. Projected records add the current
+average team is zero, and worth about 2.7 wins per point over a season. Each player's
+minutes are his average over his last five games he was available for: games missed
+hurt, resting or in the G League are skipped, so a starter back from injury is at his
+usual minutes, while a coach's-decision DNP counts as zero. Anyone who missed the
+team's latest game counts as out until he plays again (game pages use who is active
+that night instead), and a new arrival counts from the games since he joined. The
+minutes are fitted to 240 a game, each player giving or taking a share in proportion
+to m × (48 − m), so a 37-minute star moves less than the bench around him. Projected records add the current
 record to the remaining games played at that strength. The rest of a team page is the
 season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
 
@@ -275,7 +279,9 @@ RAPM, Method and API are linked from the footer.
 - **Teams:** every team's rating, record, projected record and actual net rating. Each
   team has a page with tabs:
   - **Overview:** record splits, actual ratings and four factors with league ranks, top
-    contributors, point margin over the season, last five games.
+    contributors, point margin over the season, last five games. Ratings, pace and TOV%
+    are per possession, as NBA.com counts them (TOV% includes team turnovers such as
+    shot-clock violations); ORB% and FT/FGA are Basketball-Reference's.
   - **Minutes:** the rotation's minutes over the last five games, AvPM, contribution and
     on/off. The minutes are editable: type a player's minutes (or "Bring Back" someone
     who's out) and the rating, rank and projected record update, with the rest of the

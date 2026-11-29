@@ -15,26 +15,35 @@ def _line(game, team, pid, minutes, starter=False):
             "fg3a": 6, "ftm": 2, "tov": 2, "oreb": 2, "dreb": 6}  # fmt: skip
 
 
+AAA_BENCH = (2, 7, 8, 9, 20)
+BBB_BENCH = (11, 12, 13, 14)
+
+
 def season():
     """AAA and BBB play six times. AAA's 1 plays 40 a night. 3 started the first game,
     then got hurt. 4 arrived in a trade before game 5 and has played 20 in both games
-    since. 2 plays the rest, 0 sits out game 6."""
+    since. Five bench players (2 first) share the rest: 33.2, then 40, then 36 a game.
+    BBB: 10 and four others, 48 each."""
     box = []
     for g in range(1, 7):
         box.append(_line(g, "AAA", 1, 40.0, starter=True))
-        box.append(_line(g, "AAA", 2, 200.0 - (34.0 if g == 1 else 20.0 if g >= 5 else 0.0)))
+        rest = 200.0 - (34.0 if g == 1 else 20.0 if g >= 5 else 0.0)
+        box += [_line(g, "AAA", pid, rest / len(AAA_BENCH)) for pid in AAA_BENCH]
         if g == 1:
             box.append(_line(g, "AAA", 3, 34.0, starter=True))
         if g >= 5:
             box.append(_line(g, "AAA", 4, 20.0))
-        box += [_line(g, "BBB", 10, 48.0, starter=True), _line(g, "BBB", 11, 192.0)]
+        box.append(_line(g, "BBB", 10, 48.0, starter=True))
+        box += [_line(g, "BBB", pid, 48.0) for pid in BBB_BENCH]
     box = pd.DataFrame(box)
     # AAA won every game; a seventh (g7) was played but its play-by-play was excluded.
+    # AAA was charged one team turnover (say, a shot-clock violation) a game.
     results = pd.DataFrame(
-        [(f"g{g}", DATES[g - 1], "AAA", "BBB", 110, 100) for g in range(1, 7)]
-        + [("g7", "2026-11-07", "BBB", "AAA", 120, 90)],
-        columns=["game_id", "game_date", "home", "away", "home_pts", "away_pts"],
-    )
+        [(f"g{g}", DATES[g - 1], "AAA", "BBB", 110, 100, 1, 0) for g in range(1, 7)]
+        + [("g7", "2026-11-07", "BBB", "AAA", 120, 90, 0, 1)],
+        columns=["game_id", "game_date", "home", "away", "home_pts", "away_pts",
+                 "home_team_tov", "away_team_tov"],
+    )  # fmt: skip
     # One stint each way per game: AAA's 1-2-4 unit vs BBB.
     lineup = {f"off_{i}": pid for i, pid in enumerate([1, 2, 4, 5, 6])}
     other = {f"def_{i}": pid for i, pid in enumerate([10, 11, 12, 13, 14])}
@@ -46,12 +55,15 @@ def season():
         + [{"season": 2027, "off_team": "BBB", "def_team": "AAA", "poss": 10.0, "pts": 9,
             **flip}] * 3
     )  # fmt: skip
+    ids = [1, 3, 4, *AAA_BENCH, 10, *BBB_BENCH]
+    bench = len(AAA_BENCH) + 1 + len(BBB_BENCH)
     current = pd.DataFrame(
-        {"name": [f"Player {p}" for p in (1, 2, 3, 4, 10, 11)],
-         "team": ["AAA"] * 4 + ["BBB"] * 2, "avpm": [5.0, 0.0, 3.0, 1.0, 0.0, 0.0],
-         "o_avpm": [3.0, 0.0, 2.0, 0.5, 0.0, 0.0], "d_avpm": [2.0, 0.0, 1.0, 0.5, 0.0, 0.0],
-         "games_this_season": [6, 6, 1, 2, 6, 6]},
-        index=pd.Index([1, 2, 3, 4, 10, 11], name="player_id"),
+        {"name": [f"Player {p}" for p in ids],
+         "team": ["AAA"] * (3 + len(AAA_BENCH)) + ["BBB"] * (1 + len(BBB_BENCH)),
+         "avpm": [5.0, 3.0, 1.0] + [0.0] * bench, "o_avpm": [3.0, 2.0, 0.5] + [0.0] * bench,
+         "d_avpm": [2.0, 1.0, 0.5] + [0.0] * bench,
+         "games_this_season": [6, 1, 2] + [6] * bench},
+        index=pd.Index(ids, name="player_id"),
     )  # fmt: skip
     return current, box, stints, results
 
@@ -60,11 +72,12 @@ def test_minutes_come_from_the_last_five_games():
     summary, pages = build_teams(*season())
     rotation = {r["id"]: r for r in pages["AAA"]["rotation"]}
     # Last five team games are g2..g6. 1: 40 a night. 3: hurt, so none. 4: arrived for
-    # g5, so 20 a night over the two games since, not 8 over five. 2: the rest.
-    assert rotation[1]["min"] == pytest.approx(40 * 240 / 252, abs=0.1)
+    # g5, so 20 a night over the two games since, not 8 over five. The bench: 38.4.
+    assert (rotation[1]["base"], rotation[4]["base"], rotation[2]["base"]) == (40, 20, 38.4)
     assert rotation[3]["min"] == 0
-    assert rotation[4]["min"] == pytest.approx(20 * 240 / 252, abs=0.1)
+    # Those add to 252; the 12 too many come off everyone, least off 1 (closest to 48).
     assert sum(r["min"] for r in rotation.values()) == pytest.approx(240, abs=0.2)
+    assert 0 < 40 - rotation[1]["min"] < 38.4 - rotation[2]["min"] < 20 - rotation[4]["min"]
     assert rotation[4]["last"] == [None, None, None, 20.0, 20.0]
     assert rotation[3]["mpg"] == 34.0 and rotation[3]["gp"] == 1
 
@@ -82,6 +95,44 @@ def test_record_counts_games_whose_play_by_play_was_excluded():
                                         "pts": 90, "opp_pts": 120, "result": "L"}  # fmt: skip
 
 
+def test_minutes_skip_games_a_player_was_unavailable_for():
+    current, box, stints, results = season()
+    # Player 5 plays 36 in g1, is hurt for g2-g5 and plays 40 in g6. Player 6 plays 30 in
+    # g1-g5, then is a coach's-decision DNP in g6. Player 3 has been hurt since g1.
+    extra = [_line(1, "AAA", 5, 36.0), _line(6, "AAA", 5, 40.0)]
+    extra += [_line(g, "AAA", 6, 30.0) for g in range(1, 6)]
+    box = pd.concat([box, pd.DataFrame(extra)], ignore_index=True)
+    # Player 3 isn't listed for g2 at all (not with the team), which counts as missed.
+    dnps = pd.DataFrame(
+        [(f"g{g}", "AAA", 5, "INACTIVE_INJURY") for g in range(2, 6)]
+        + [(f"g{g}", "AAA", 3, "INACTIVE_INJURY") for g in range(3, 7)]
+        + [("g6", "AAA", 6, "COACH")],
+        columns=["game_id", "team", "player_id", "reason"],
+    )
+    current = pd.concat([current, pd.DataFrame(
+        {"name": ["Player 5", "Player 6"], "team": ["AAA", "AAA"], "avpm": [4.0, 0.0],
+         "o_avpm": [2.0, 0.0], "d_avpm": [2.0, 0.0], "games_this_season": [2, 5]},
+        index=pd.Index([5, 6], name="player_id"))])  # fmt: skip
+    _, pages = build_teams(current, box, stints, results, dnps)
+    rotation = {r["id"]: r for r in pages["AAA"]["rotation"]}
+    assert rotation[5]["base"] == 38.0  # g1 and g6, not 76 / 5
+    assert rotation[6]["base"] == 24.0  # g2-g6, the DNP counting zero
+    assert rotation[3]["base"] == 34.0 and rotation[3]["min"] == 0  # still out
+    # Shares are the baselines of everyone available for the latest game, fitted to 240.
+    assert sum(r["min"] for r in rotation.values()) == pytest.approx(240, abs=0.2)
+    assert rotation[5]["min"] > 30
+
+
+def test_turnover_rate_counts_turnovers_charged_to_the_team():
+    _, pages = build_teams(*season())
+    # AAA: 39 player lines with 2 turnovers each, plus 6 team turnovers (g7 has no box
+    # score, so its one doesn't count), over 39 * 20 / 5 = 156 possessions: 84 / 156.
+    # BBB: 30 lines, 60 turnovers over 120.
+    assert pages["AAA"]["actual"]["tov"] == 0.538
+    assert pages["AAA"]["actual"]["opp_tov"] == 0.5
+    assert pages["BBB"]["actual"]["opp_tov"] == 0.538
+
+
 def test_lineups_and_on_off_from_stints():
     _, pages = build_teams(*season())
     unit = pages["AAA"]["lineups"][0]
@@ -97,11 +148,12 @@ def test_what_if_keeps_set_minutes_and_rescales_the_rest():
     summary, pages = build_teams(*season())
     page = pages["AAA"]
     base = {r["id"]: r["min"] for r in page["rotation"]}
-    # 3 (hurt, AvPM +3) comes back for 30: 1, 2 and 4 share the other 210 as before.
+    # 3 (hurt, AvPM +3) comes back for 30: everyone else gives up some of theirs.
     back = what_if(page, {3: 30}, [summary[1]["net"]])
     mins = {r["id"]: r["min"] for r in back["rotation"]}
     assert mins[3] == 30
-    assert mins[1] == pytest.approx(base[1] * 210 / 240, abs=0.1)
+    assert sum(mins.values()) == pytest.approx(240, abs=0.2)
+    assert all(mins[i] < base[i] for i in base if base[i] > 0)
     gained = sum(r["avpm"] * (mins[r["id"]] - base[r["id"]]) / 48 for r in page["rotation"])
     assert back["change"] == pytest.approx(gained, abs=0.02) and back["change"] > 0
     assert back["rank"] == 1 and back["proj"]["w"] >= page["proj"]["w"]

@@ -220,17 +220,21 @@ class Live:
         return self._cached(("rated", game_id, self.store.db.version), FINAL_TTL, fetch)
 
     def _strength(self, team: str, active: set[int] | None) -> dict:
-        """The team-page rating with rotation players who aren't active given no minutes.
-        ``active`` None: no roster yet, so the whole rotation."""
+        """The team-page rating with rotation players who aren't active given no minutes,
+        and players back from a long absence given their usual minutes. ``active`` None:
+        no roster yet, so the team-page rotation as it is."""
         try:
             page = self.store.load(f"teams/{team}.json")
         except LookupError:
             return {"rating": 0.0, "full": None, "out": [], "rotation": []}
         out = [r for r in page["rotation"] if r["min"] > 0 and active is not None
                and r["id"] not in active]  # fmt: skip
+        back = [r for r in page["rotation"] if not r["min"] and r.get("base")
+                and active is not None and r["id"] in active]  # fmt: skip
         rating, rotation = page["net"], page["rotation"]
-        if out:
-            changed = what_if(page, {r["id"]: 0 for r in out}, [])
+        if out or back:
+            set_minutes = {r["id"]: 0 for r in out} | {r["id"]: r["base"] for r in back}
+            changed = what_if(page, set_minutes, [])
             rating, rotation = changed["net"], changed["rotation"]
         by_id = {r["id"]: r for r in page["rotation"]}
         return {
@@ -584,7 +588,7 @@ def _reason(p: dict) -> str | None:
 TEAM_STATS = {
     "fgm": "fieldGoalsMade", "fga": "fieldGoalsAttempted", "fg3m": "threePointersMade",
     "fg3a": "threePointersAttempted", "ftm": "freeThrowsMade", "fta": "freeThrowsAttempted",
-    "reb": "reboundsTotal", "oreb": "reboundsOffensive", "ast": "assists", "stl": "steals",
+    "reb": "reboundsPersonal", "oreb": "reboundsOffensive", "ast": "assists", "stl": "steals",
     "blk": "blocks", "tov": "turnoversTotal", "pf": "foulsPersonal", "paint": "pointsInThePaint",
     "fast": "pointsFastBreak", "second": "pointsSecondChance", "off_tov": "pointsFromTurnovers",
     "bench": "benchPoints", "lead": "biggestLead", "run": "biggestScoringRun",

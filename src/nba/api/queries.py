@@ -129,9 +129,10 @@ def method(s: Store) -> dict:
         "filter, tuned on next-game error and blended by whichever wins on a held-out season.",
         "data": "NBA play-by-play and box scores since 2003-04 (regular season): the live "
         "feed from 2020-21, stats.nba.com before that. Rebuilt nightly at 00:00 PT.",
-        "teams": "Team rating: player AvPM weighted by each player's minutes over the team's "
-        "last 5 games (a missed game counts 0), scaled to 240 a game, centred on the average "
-        "team. About 2.7 wins per point over a season.",
+        "teams": "Team rating: player AvPM weighted by each player's minutes over his last 5 "
+        "games available (injuries and rest skipped, coach's-decision DNPs count 0; out if "
+        "he missed the latest game), fitted to 240 a game, centred on the average team. "
+        "About 2.7 wins per point over a season.",
         "winprob": "In-game win probability: Phi((margin + drift * r) / (20.3 * sqrt(r))), "
         "r = share of 48 minutes left, drift = 3.78 + 2.02 * (home rating - away rating) with "
         "tonight's inactive players given no minutes. Fitted on 2015-16 to 2024-25; Brier "

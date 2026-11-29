@@ -51,6 +51,11 @@ _GARBAGE_MAX_STARTERS = 2
 
 
 SHIFT_COLUMNS = ["game_id", "team", "player_id", "start", "end", "pm"]
+# Every player listed in a game's box score who didn't play. reason: the NBA's code
+# (INACTIVE_INJURY, DND_REST, INACTIVE_GLEAGUE_TWOWAY, ...), or COACH for a coach's
+# decision (see ``coachs_decision``). A player missing from the box score altogether
+# wasn't with the team that night.
+DNP_COLUMNS = ["game_id", "team", "player_id", "reason"]
 
 
 @dataclass
@@ -67,9 +72,15 @@ class ParsedGame:
     errors: list[str] = field(default_factory=list)  # game unusable
     warnings: list[str] = field(default_factory=list)  # usable, but worth knowing
     final: tuple[int, int] = (0, 0)  # (home, away) points, from the box score
+    # (home, away) turnovers charged to the team rather than a player (shot-clock and
+    # 8-second violations, ...); None where the box score doesn't say (stats.nba.com).
+    team_tov: tuple[int | None, int | None] = (None, None)
     # Every stretch a player spent on the floor: team, player_id, start, end (seconds
     # since tip-off), pm (his team's margin over it).
     shifts: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHIFT_COLUMNS))
+    dnps: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=DNP_COLUMNS)
+    )  # DNP_COLUMNS; empty for stats.nba.com games, which don't list them
 
     @property
     def usable(self) -> bool:
@@ -100,6 +111,7 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
         game_date=game["gameEt"][:10],
         home=teams["home"]["teamTricode"],
         final=(int(teams["home"]["score"]), int(teams["away"]["score"])),
+        team_tov=(_team_tov(teams["home"]), _team_tov(teams["away"])),
         away=teams["away"]["teamTricode"],
         events=pd.DataFrame(),
         players=pd.DataFrame(
@@ -111,6 +123,16 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
             ],
             columns=["player_id", "name", "team"],
         ).set_index("player_id"),
+    )
+
+    parsed.dnps = pd.DataFrame(
+        [
+            (game_id, t["teamTricode"], p["personId"], reason)
+            for t in teams.values()
+            for p in t["players"]
+            if p["played"] != "1" and (reason := _dnp_reason(p))
+        ],
+        columns=DNP_COLUMNS,
     )
 
     on_court = {
@@ -303,6 +325,24 @@ def _player_box(parsed: ParsedGame, teams: dict, events: pd.DataFrame) -> pd.Dat
                 }
             )
     return pd.DataFrame(rows)
+
+
+def _dnp_reason(player: dict) -> str | None:
+    """Why a listed player didn't play: the NBA's code, INACTIVE if it gives none, COACH
+    for an active player with no reason; None where the feed has no status at all."""
+    if player.get("notPlayingReason"):
+        return player["notPlayingReason"]
+    return {"INACTIVE": "INACTIVE", "ACTIVE": "COACH"}.get(player.get("status"))
+
+
+def coachs_decision(reason: str) -> bool:
+    """A DNP the player was available for (COACH, DND_COACH, INACTIVE_COACH)."""
+    return reason == "COACH" or reason.endswith("_COACH")
+
+
+def _team_tov(team: dict) -> int | None:
+    value = team.get("statistics", {}).get("turnoversTeam")
+    return None if value is None else int(value)
 
 
 def _stat(stats: dict, key: str) -> float:

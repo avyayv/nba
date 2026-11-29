@@ -34,10 +34,13 @@ def _action(n, period, clock, home, away, desc, wall):
 
 class FakeNBA:
     """The NBA's feed for one game: DEN (home, the team page from test_teams) against
-    OKC, which has no team page. Player 1 (AvPM +5, 40 minutes a night) may sit out."""
+    OKC, which has no team page. Player 1 (AvPM +5, 40 minutes a night) may sit out;
+    player 3 (AvPM +3, hurt since the first game) may be back."""
 
-    def __init__(self, status=L.LIVE, star="ACTIVE"):
+    def __init__(self, status=L.LIVE, star="ACTIVE", back=False):
         players = [_player(1, "Player 1", star), _player(2, "Player 2"), _player(4, "Player 4")]
+        players += [_player(pid, f"Player {pid}") for pid in (7, 8, 9, 20)]  # the bench
+        players += [_player(3, "Player 3")] if back else []
         box = {"gameId": GAME, "gameStatus": status, "gameStatusText": "Q2 6:00",
                "gameTimeUTC": TIP, "gameEt": "2026-11-27T20:00:00Z", "period": 2,
                "gameClock": "PT06M00.00S",
@@ -81,6 +84,14 @@ def test_an_inactive_star_lowers_the_teams_chances(store):  # noqa: F811
     series = healthy["wp"]["series"]
     assert series[0][1] == healthy["wp"]["pregame"] and series[-1][2:] == [30, 26]
     assert healthy["plays"][1]["swing"] < 0  # the away team's three
+
+
+def test_a_player_back_from_injury_gets_his_usual_minutes(store):  # noqa: F811
+    without, back = live(store).game(GAME), live(store, back=True).game(GAME)
+    minutes = {r["id"]: r["min"] for r in back["home"]["strength"]["rotation"]}
+    assert minutes[3] == 34.0  # what he played before he got hurt, not zero
+    assert 3 not in {r["id"] for r in without["home"]["strength"]["rotation"]}
+    assert back["home"]["strength"]["rating"] > without["home"]["strength"]["rating"]
 
 
 def test_a_finished_game_ends_at_certainty(store):  # noqa: F811
