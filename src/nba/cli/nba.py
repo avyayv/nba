@@ -83,6 +83,59 @@ def _teams_text(d: dict) -> str:
     return table(rows, cols, {**SIGNED, "actual_net": lambda v: sg(v, 1)})
 
 
+def _pct(v) -> str:
+    return "–" if v is None else f"{round(v * 100)}%"
+
+
+def _games_text(d: dict) -> str:
+    rows = []
+    for g in d["games"]:
+        h, a = g["home"], g["away"]
+        score = f"{a['score']}-{h['score']}" if g["status"] > 1 else ""
+        odds = g.get("odds") or {}
+        rows.append({
+            "game": f"{a['team']} @ {h['team']}", "status": g["status_text"], "score": score,
+            "wp": f"{h['team']} {_pct(g['wp'])}", "pre": _pct(g["pregame"]),
+            "kalshi": _pct(odds.get("kalshi")), "poly": _pct(odds.get("polymarket")),
+            "id": g["id"],
+        })  # fmt: skip
+    cols = [("game", "Game"), ("status", "Status"), ("score", "Score"), ("wp", "Home Win"),
+            ("pre", "Pregame"), ("kalshi", "Kalshi"), ("poly", "Polymarket"),
+            ("id", "Id")]  # fmt: skip
+    return f"Games {d['date']}\n\n" + (table(rows, cols, {}) if rows else "No games.")
+
+
+def _game_text(d: dict) -> str:
+    h, a, w = d["home"], d["away"], d["wp"]
+    odds = d.get("odds") or {}
+    head = [
+        f"{a['team']} {a['score'] if a['score'] is not None else ''}  @  "
+        f"{h['team']} {h['score'] if h['score'] is not None else ''}   {d['status_text']}",
+        f"{h['team']} win probability {_pct(w['now'])} (pregame {_pct(w['pregame'])}, "
+        f"expected margin {sg(w['expected_margin'], 1)})"
+        + "".join(f"  {k.title()} {_pct(v['price'])}" for k, v in odds.items()),
+    ]
+    for side in (a, h):
+        out = side["strength"]["out"]
+        if out:
+            head.append(f"{side['team']} out: " + ", ".join(
+                f"{p['name']} ({sg(p['avpm'])}, {p['min']:.0f} min)" for p in out))  # fmt: skip
+    cols = [("name", "Player"), ("min", "Min"), ("pts", "Pts"), ("reb", "Reb"), ("ast", "Ast"),
+            ("fg", "FG"), ("fg3", "3P"), ("ft", "FT"), ("pm", "+/-"), ("avpm", "AvPM")]  # fmt: skip
+    for side in (a, h):
+        rows = [{**p, "fg": f"{p['fgm']}-{p['fga']}", "fg3": f"{p['fg3m']}-{p['fg3a']}",
+                 "ft": f"{p['ftm']}-{p['fta']}"}
+                for p in side["players"] if p["played"]]  # fmt: skip
+        if rows:
+            head += ["", side["team"], table(rows, cols, {"avpm": sg, "pm": lambda v: sg(v, 0)})]
+    swings = sorted(d["plays"], key=lambda p: -abs(p["swing"] or 0))[:5]
+    if swings:
+        head += ["", "Biggest swings"] + [
+            f"  Q{p['period']} {int(p['clock'] // 60)}:{int(p['clock'] % 60):02d}  "
+            f"{sg((p['swing'] or 0) * 100, 0)}  {p['desc']}" for p in swings]  # fmt: skip
+    return "\n".join(head)
+
+
 def _team_text(d: dict) -> str:
     rec = d.get("record") or {}
     head = f"{d['name']}  #{d['rank']}  Net {sg(d['net'])}  Off {sg(d['o'])}  Def {sg(d['d'])}"
@@ -314,6 +367,18 @@ def _commands() -> dict:
                 f"{b['from']:+3d}  {'█' * b['count']} {b['count']}" for b in reversed(d["bins"])
             ),
         ),
+        "games": (
+            "games on a date: scores, win probability, Kalshi and Polymarket odds",
+            lambda p: p.add_argument("--date", help="YYYY-MM-DD, US Eastern (default today)"),
+            lambda a: ("/api/games", {"date": a.date}),
+            lambda d, a: _games_text(d),
+        ),
+        "game": (
+            "one game: box score, win probability, odds, biggest swings",
+            lambda p: p.add_argument("game_id"),
+            lambda a: (f"/api/games/{a.game_id}", {}),
+            lambda d, a: _game_text(d),
+        ),
         "teams": (
             "team net ratings",
             lambda p: None,
@@ -513,12 +578,14 @@ def _show_player(d: dict, a) -> str:
 def fetch(args, path: str, params: dict) -> tuple[int, dict]:
     params = {k: v for k, v in params.items() if v not in (None, "")}
     if args.db:
+        from nba.api.live import Live
         from nba.api.queries import Store
         from nba.api.server import dispatch
         from nba.data.clips import ClipCatalog
         from nba.data.store import Reader
 
         store = Store(Reader(Path(args.db)), ClipCatalog(Path(args.clips_db)))
+        store.live = Live(store, Path(args.db).parent / "nba")
         return dispatch(store, path, {k: [str(v)] for k, v in params.items()})
     url = args.api.rstrip("/") + path + ("?" + urllib.parse.urlencode(params) if params else "")
     request = urllib.request.Request(
@@ -557,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
     s.add_argument("--no-sync", action="store_true", help="don't refresh clips from ESPN")
+    s.add_argument("--raw-dir", default="data/nba", help="the NBA response cache, for games")
     y = sub.add_parser("sync-clips", help="refresh the Film Room index from ESPN")
     y.add_argument("--days", type=int, default=7)
     args = parser.parse_args(argv)
@@ -572,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
             args.host,
             args.port,
             sync=not args.no_sync,
+            raw_dir=Path(args.raw_dir),
         )
         return 0
     if args.command == "sync-clips":

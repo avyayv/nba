@@ -2,6 +2,7 @@
 
 Live CDN (cdn.nba.com/static/json/...), 2020-21 onward:
     staticData/scheduleLeagueV2.json           the current season's schedule
+    liveData/scoreboard/todaysScoreboard_00.json  today's games, live scores and clocks
     liveData/boxscore/boxscore_{game_id}.json  teams, players, starters, minutes
     liveData/playbyplay/playbyplay_{game_id}.json  every action, with possession
 
@@ -102,6 +103,22 @@ class NBAClient:
         if data is None:
             raise RuntimeError("schedule not available")
         return data["leagueSchedule"]
+
+    def scoreboard(self) -> dict[str, Any]:
+        """Today's games (US Eastern) with live scores and clocks (always fetched fresh)."""
+        url = f"{CDN}/liveData/scoreboard/todaysScoreboard_00.json"
+        data = None if self.offline else self._get(url)
+        if data is None:
+            raise RuntimeError("scoreboard not available")
+        return data["scoreboard"]
+
+    def boxscore(self, game_id: str) -> dict | None:
+        """One game's live box score (posted shortly before tip-off, with who's active),
+        or None before then. Not cached: rosters change until the game ends."""
+        if self.offline:
+            return None
+        data = self._get(f"{CDN}/liveData/boxscore/boxscore_{game_id}.json")
+        return data and data["game"]
 
     def game(self, game_id: str) -> tuple[dict, dict] | None:
         """(boxscore, play-by-play) for one game, or None if the game doesn't exist or

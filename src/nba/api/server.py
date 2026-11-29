@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from nba.api import live as L
 from nba.api import queries as Q
 from nba.data.clips import KIND_NAMES, ClipCatalog
 from nba.data.store import Reader
@@ -36,6 +37,7 @@ class Endpoint:
     summary: str
     fn: Callable
     params: tuple[tuple[str, str], ...] = ()
+    max_age: int = 60  # seconds browsers and proxies may reuse a response
 
     @property
     def pattern(self) -> re.Pattern:
@@ -104,6 +106,21 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         (("game", "game id or date (YYYY-MM-DD); newest by default"),),
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
+    Endpoint(
+        "/api/games",
+        "Games on a date: score, clock, win probability (AvPM with tonight's actives), "
+        "Kalshi and Polymarket odds.",
+        lambda s, **kw: _live(s).games(**kw),
+        (("date", "YYYY-MM-DD, US Eastern (default: today)"),),
+        max_age=10,
+    ),
+    Endpoint(
+        "/api/games/{game_id}",
+        "One game: box score, play-by-play, win probability over the game with Kalshi and "
+        "Polymarket odds alongside, and who is out.",
+        lambda s, game_id: _live(s).game(game_id),
+        max_age=10,
+    ),
     Endpoint(
         "/api/sql",
         "Run one read-only SQL query (DuckDB) against every table; see /api/schema.",
@@ -209,12 +226,23 @@ def llms_txt(base: str = "https://nba.avyayv.com") -> str:
     return "\n".join(lines) + "\n"
 
 
+def _live(s: Q.Store) -> L.Live:
+    if s.live is None:
+        raise Q.NotFound("live games aren't served here (start with nba serve)")
+    return s.live  # type: ignore[return-value]
+
+
 def health(s: Q.Store) -> dict:
     try:
         through = Q.meta(s)["through"]
     except Q.NotFound:
         through = None
     return {"status": "ok", "through": through, "clips": s.clips.summary()["total"]}
+
+
+def route(path: str) -> Endpoint | None:
+    path = path.rstrip("/") or "/"
+    return next((e for e in ENDPOINTS if e.pattern.match(path)), None)
 
 
 def dispatch(store: Q.Store, path: str, query: dict[str, list[str]]):
@@ -242,6 +270,10 @@ def dispatch(store: Q.Store, path: str, query: dict[str, list[str]]):
             return 200, endpoint.fn(store, **kwargs)
         except Q.NotFound as e:
             return 404, {"error": str(e), "matches": e.matches}
+        except L.NotFound as e:
+            return 404, {"error": str(e)}
+        except L.Unavailable as e:
+            return 503, {"error": str(e)}
         except ValueError as e:
             return 400, {"error": str(e)}
     return 404, {"error": f"no endpoint {path}", "see": "/api"}
@@ -272,7 +304,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "public, max-age=60")
+            endpoint = route(url.path)
+            max_age = endpoint.max_age if endpoint and status == 200 else 10
+            self.send_header("Cache-Control", f"public, max-age={max_age}")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(body)
@@ -321,11 +355,15 @@ def serve(
     host: str = "0.0.0.0",
     port: int = 8080,
     sync: bool = True,
+    raw_dir: Path = Path("data/nba"),
 ):
     """Serve the API, the pages at /data/ (both from the database ``db``) and the front
     end in ``site_dir``. With ``sync``, refresh the Film Room from ESPN now (if empty)
-    and every 30 minutes."""
+    and every 30 minutes. Live games read finished games from ``raw_dir`` (the nightly
+    build's cache of NBA responses) and fetch the rest from cdn.nba.com."""
     store = Q.Store(Reader(Path(db)), ClipCatalog(Path(clips_db)))
+    store.live = L.Live(store, Path(raw_dir))
+    store.live.warm()
     if sync:
         threading.Thread(target=_sync_loop, args=(store.clips,), daemon=True).start()
     handler = functools.partial(type("H", (Handler,), {"store": store}), directory=str(site_dir))

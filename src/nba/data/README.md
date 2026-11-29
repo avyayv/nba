@@ -10,6 +10,7 @@ Everything between the NBA's feeds and a clean table of possessions and player-g
 | [`seasons.py`](seasons.py) | Lists a season's games, parses them, drops broken ones, and keeps finished seasons in the database |
 | [`store.py`](store.py) | The DuckDB database: tables, the copy-and-swap writer, the sandboxed reader |
 | [`clips.py`](clips.py) | The Film Room: indexes recent ESPN video clips (metadata only) into SQLite and searches them |
+| [`markets.py`](markets.py) | Kalshi and Polymarket prices for a game, now and minute by minute (public, keyless) |
 
 ## client.py
 

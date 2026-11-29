@@ -55,6 +55,8 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
+| `/api/games` | games on a date (`date`, default today): score, clock, win probability, Kalshi and Polymarket odds |
+| `/api/games/{id}` | one game: box score, play-by-play, win probability over the game with both markets alongside, who's out |
 | `/api/clips`, `/api/clips/{id}` | Film Room search (`q`, `team`, `kind`, `date`, `player`, `sort`); one clip with its video URL |
 | `/api/search` | players, teams and clips at once |
 | `/api/sql` | one read-only SQL query against the database (`q`, `limit`) |
@@ -72,6 +74,8 @@ uv run nba clips curry --kind Three-Pointers
 uv run nba team okc
 uv run nba team lal --minutes reaves:34   # what if he came back for 34 a night
 uv run nba rotation lal                   # last game's rotation chart, one column a minute
+uv run nba games                          # tonight: scores, win probability, market odds
+uv run nba game 0022600301                # box score, who's out, biggest swings
 uv run nba search wemby
 uv run nba schema                         # the tables you can query
 uv run nba sql "SELECT team, players, poss, net FROM lineups WHERE poss > 150 ORDER BY net DESC"
@@ -226,6 +230,19 @@ games since he joined. They are scaled to 240 a game. Projected records add the 
 record to the remaining games played at that strength. The rest of a team page is the
 season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
 
+### Win probability
+
+During a game, the home team's chance is `Phi((margin + drift * r) / (20.3 * sqrt(r)))`,
+where `r` is the share of 48 minutes left and `drift = 3.78 + 2.02 * (home rating - away
+rating)`. Each rating is the team rating above with tonight's inactive rotation players
+given no minutes, so a star sitting out moves the line before tip-off. The constants are
+fitted by maximum likelihood on every 20-second snapshot of 2015-16 to 2024-25. On
+2025-26, which the fit never saw, the Brier score is 0.145 and every probability decile
+is within about 2 points of how often those teams won (0.169 without the ratings). The
+spread is wider than final margins alone suggest because leads shrink. Refit and check
+with `uv run --with scipy python -m nba.algorithms.winprob`
+(`src/nba/algorithms/winprob.py`).
+
 ## Storage
 
 Raw NBA responses stay as files in `data/nba/` (gzipped JSON, one per game, downloaded
@@ -246,8 +263,8 @@ minutes, is a separate SQLite file (`data/clips.sqlite3`).
 database and the front end to `output/site/`. The front end (`site/`) is plain HTML,
 CSS and JS over the pages at `/data/` (served from the database) and `/api`. It is styled
 like a market terminal: amber on black, every label in Title Case, keyboard driven (`/` to
-search, `1`–`3` for Players, Teams and Film, `N`/`P`/`Esc` in the video player). RAPM,
-Method and API are linked from the footer.
+search, `1`–`4` for Players, Teams, Games and Film, `N`/`P`/`Esc` in the video player).
+RAPM, Method and API are linked from the footer.
 
 - **Players:** sortable AvPM table with trend sparklines, 30-day movers, the AvPM
   distribution and top teams.
@@ -267,6 +284,18 @@ Method and API are linked from the footer.
     each stint coloured by the margin while he was on, plus a season view of how often
     each player is on the floor in each minute.
   - **Players**, **Lineups** (most-used five-man units), **Games** and **Film**.
+- **Games:** any day's games with score, clock, win probability, Kalshi and Polymarket
+  prices and the model's spread; it refreshes itself while games are on. Each game has a
+  page with tabs:
+  - **Overview:** the win probability chart (the model and both markets through the game,
+    each line switchable, the play under the cursor), the score by quarter, leaders, who's
+    out and what it costs, and the biggest swings.
+  - **Players** (box scores with AvPM; before tip-off, expected minutes), **Play-By-Play**
+    (all, scoring or the big swings), **Team Stats** and **Odds** (model against Kalshi and
+    Polymarket, now and pregame, with volume).
+
+  Games are fetched from the NBA when someone asks, at most every 15 seconds per game
+  however many are watching, and served from memory in between.
 - **RAPM:** season leaderboards.
 - **Method:** the model in brief, plus projection accuracy.
 - **Film:** the clip grid with search and filters; clips play in an overlay straight
