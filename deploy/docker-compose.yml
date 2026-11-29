@@ -1,6 +1,6 @@
-# nba.avyayv.com (apm.avyayv.com redirects here): nginx serves the front end and proxies
-# /api and /data to the api, which reads the database (data/nba.duckdb) and keeps the
-# Film Room clip index fresh; the worker rebuilds the database every night.
+# nba.avyayv.com: nginx serves the front end and proxies /api and /data to the api, which
+# reads the database (data/nba.duckdb) and keeps the Film Room clip index fresh; the
+# worker rebuilds the database every night.
 services:
   web:
     image: nginx:1.27-alpine
@@ -18,18 +18,7 @@ services:
       - "traefik.http.routers.nba.rule=Host(`nba.avyayv.com`)"
       - "traefik.http.routers.nba.entrypoints=websecure"
       - "traefik.http.routers.nba.tls.certresolver=letsencrypt"
-      # The old name keeps its own router and certificate, and sends everything to the new one.
-      - "traefik.http.routers.apm-http.rule=Host(`apm.avyayv.com`)"
-      - "traefik.http.routers.apm-http.entrypoints=web"
-      - "traefik.http.routers.apm-http.middlewares=apm-to-nba"
-      - "traefik.http.routers.apm.rule=Host(`apm.avyayv.com`)"
-      - "traefik.http.routers.apm.entrypoints=websecure"
-      - "traefik.http.routers.apm.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.apm.middlewares=apm-to-nba"
-      - "traefik.http.middlewares.apm-to-nba.redirectregex.regex=^https?://apm\\.avyayv\\.com(.*)"
-      - "traefik.http.middlewares.apm-to-nba.redirectregex.replacement=https://nba.avyayv.com$${1}"
-      - "traefik.http.middlewares.apm-to-nba.redirectregex.permanent=true"
-      - "traefik.http.services.apm.loadbalancer.server.port=80"
+      - "traefik.http.services.nba.loadbalancer.server.port=80"
 
   api:
     build:

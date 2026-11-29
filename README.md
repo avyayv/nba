@@ -275,8 +275,7 @@ terminal: amber on black, every label in Title Case, keyboard driven (`/` to sea
 `deploy/` runs it on the Hetzner box behind Traefik (`/home/avyay/apm.avyayv.com`):
 
 - `web`: nginx serving the front end in `site/current` and proxying `/api` and `/data`,
-  routed for `nba.avyayv.com`. The old `apm.avyayv.com` permanently redirects there,
-  path and query included.
+  routed for `nba.avyayv.com`.
 - `api`: `nba serve`, the JSON API and pages, read from `data/nba.duckdb`. It also
   refreshes the Film Room from ESPN every 30 minutes into `data/clips.sqlite3`.
 - `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`
