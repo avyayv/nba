@@ -127,9 +127,32 @@ def examples(d):
         )
         curve = model.predict(x)[0]
         match = (d[list(x)] == x.iloc[0]).all(axis=1)
-        rows.append([text, int(match.sum()), *((curve[h - 1]) for h in [1, 5, 10, 20])])
+        # Public tear/operation labels do not identify when the injury occurred.
+        withheld = "tear or operation" in subtype
+        eligible = match & (d.remaining >= 5)
+        rows.append(
+            [
+                text,
+                int(match.sum()),
+                int(eligible.sum()),
+                int((eligible & (d.event <= 5)).sum()),
+                "withheld: injury onset unknown" if withheld else "first-report forecast",
+                *(None if withheld else curve[h - 1] for h in [1, 5, 10, 20]),
+            ]
+        )
     table = pd.DataFrame(
-        rows, columns=["first_report", "matching_spells", "game1", "game5", "game10", "game20"]
+        rows,
+        columns=[
+            "first_report",
+            "matching_spells",
+            "observed_5_game_spells",
+            "returned_by_5",
+            "status",
+            "game1",
+            "game5",
+            "game10",
+            "game20",
+        ],
     ).round(4)
     table.to_csv(OUT / "return-examples.csv", index=False)
     print(table.to_string(index=False))
