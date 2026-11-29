@@ -78,7 +78,7 @@ def test_record_counts_games_whose_play_by_play_was_excluded():
     record = pages["AAA"]["record"]
     assert (record["w"], record["l"], record["streak"]) == (6, 1, "L1")
     assert (record["home"], record["away"]) == ("6-0", "0-1")
-    assert pages["AAA"]["games"][0] == {"date": "2026-11-07", "opp": "BBB", "home": False,
+    assert pages["AAA"]["games"][0] == {"id": "g7", "date": "2026-11-07", "opp": "BBB", "home": False,
                                         "pts": 90, "opp_pts": 120, "result": "L"}  # fmt: skip
 
 

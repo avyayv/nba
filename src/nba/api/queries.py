@@ -56,6 +56,7 @@ class Store:
 
     db: store.Reader
     clips: ClipCatalog
+    live: object = None  # nba.api.live.Live, when serving live games
     _cache: dict = field(default_factory=dict)
 
     def page_gz(self, name: str) -> bytes:
@@ -131,6 +132,10 @@ def method(s: Store) -> dict:
         "teams": "Team rating: player AvPM weighted by each player's minutes over the team's "
         "last 5 games (a missed game counts 0), scaled to 240 a game, centred on the average "
         "team. About 2.7 wins per point over a season.",
+        "winprob": "In-game win probability: Phi((margin + drift * r) / (20.3 * sqrt(r))), "
+        "r = share of 48 minutes left, drift = 3.78 + 2.02 * (home rating - away rating) with "
+        "tonight's inactive players given no minutes. Fitted on 2015-16 to 2024-25; Brier "
+        "0.145 on 2025-26.",
         "refit": "The model is refit once a year, on October 1. Within a season, past ratings "
         "don't change; a refit can shift the whole history once.",
         "model_fitted": s.load("meta.json").get("model_fitted"),

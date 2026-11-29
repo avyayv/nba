@@ -168,8 +168,11 @@ def test_leaderboard_scope_filters_and_sorting(store):
 
 
 def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
+    from test_live import GAME, live
+
+    store.live = live(store)
     for e in ENDPOINTS:
-        path = e.path.format(key="jokic", abbr="DEN", clip_id="1")
+        path = e.path.format(key="jokic", abbr="DEN", clip_id="1", game_id=GAME)
         params = {"q": "jok"} if e.path == "/api/search" else {}
         params = {"q": "SELECT 1"} if e.path == "/api/sql" else params
         assert get(store, path, **params)[0] == 200, e.path

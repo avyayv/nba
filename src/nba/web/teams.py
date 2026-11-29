@@ -55,6 +55,7 @@ def build_teams(
             "lineups": _lineups(stints, team, names),
             "games": [
                 {
+                    "id": g.game_id,
                     "date": g.game_date,
                     "opp": g.opp,
                     "home": bool(g.home),

@@ -429,7 +429,7 @@ async function teamView(abbr, tab = "overview", query = "") {
   const games = [...t.games].reverse();
   let w = 0, l = 0;
   const running = games.map((g) => (g.result === "W" ? ++w : ++l, `${w}-${l}`));
-  const gameRows = (list) => list.map((g) => { const i = t.games.indexOf(g); return `<tr><td class="l dim">${day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
+  const gameRows = (list) => list.map((g) => { const i = t.games.indexOf(g); return `<tr><td class="l dim">${g.id ? `<a href="#/game/${g.id}">${day(g.date)}</a>` : day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
     <td class="w">${g.pts}-${g.opp_pts}</td><td class="${tone(g.pts - g.opp_pts)}">${sg(g.pts - g.opp_pts, 0)}</td><td class="dim">${running[games.length - 1 - i]}</td></tr>`; }).join("");
   const gameTable = (list) => `<table class="t"><thead><tr><th class="l">Date</th><th class="l">Opp</th><th class="l"></th><th>Score</th><th>Margin</th><th>Record</th></tr></thead><tbody>${gameRows(list)}</tbody></table>`;
 
@@ -786,6 +786,7 @@ async function methodView() {
       <p><b>ON/OFF</b> RAPM, Older Games Fading (1-Year Half-Life).</p>
       <p><b>BLEND</b> More Possessions → More On/Off Weight.</p>
       <p><b>TEAMS</b> AvPM × Last-5-Game Minutes. 1 Pt ≈ 2.7 Wins.</p>
+      <p><b>WIN %</b> Score, Clock And Tonight's Active AvPM. Brier 0.145 On 2025-26.</p>
       <p><b>DATA</b> NBA Play-By-Play Since 2003-04. Nightly, 00:00 PT.</p>
       <p><b>REFIT</b> Yearly, Oct 1.</p>
       <p class="dim">After DARKO.</p>
@@ -829,9 +830,267 @@ async function apiView() {
   resizers = [];
 }
 
+// --------------------------------------------------------------------- games
+// Live pages refresh themselves while a game is on; route() stops the timer.
+let poll = null;
+const every = (ms, fn) => { clearInterval(poll); poll = setInterval(() => { if (!document.hidden) fn(); }, ms); };
+const SOURCES = [["model", "AvPM", "#ffa028", 2, "AvPM"], ["kalshi", "Kalshi", "#2f9bff", 1.5, "Kalshi"], ["polymarket", "Polymarket", "#ff6fa8", 1.5, "Poly"]];
+const pct = (p) => (p == null ? "–" : `${Math.round(p * 100)}%`);
+// A home-team probability as "<the side it favours> NN%".
+const fav = (p, g) => (p == null ? "–" : p >= 0.5 ? `${g.home.team} ${pct(p)}` : `${g.away.team} ${pct(1 - p)}`);
+// An expected home margin as a betting line: the favourite, minus the points.
+const spread = (m, g) => (m == null ? "–" : `${m >= 0 ? g.home.team : g.away.team} −${Math.abs(m).toFixed(1)}`);
+const tipTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
+const clockText = (period, clock) => `${period > 4 ? `OT${period - 4 > 1 ? period - 4 : ""}` : `Q${period}`} ${Math.floor(clock / 60)}:${String(Math.floor(clock % 60)).padStart(2, "0")}`;
+const statusText = (g) => {
+  if (g.status === 1) return tipTime(g.start);
+  if (g.status === 3) return g.status_text.toUpperCase();
+  if (/half|end/i.test(g.status_text) || !g.clock) return g.status_text.toUpperCase();
+  return clockText(g.period, g.clock);
+};
+// Seconds since tip-off as a game clock.
+const clockAt = (t) => (t >= 2880 ? clockText(5 + Math.floor((t - 2880) / 300), 300 - ((t - 2880) % 300)) : clockText(Math.min(4, 1 + Math.floor(t / 720)), t >= 2880 ? 0 : 720 - (t % 720)));
+
+async function gamesView(query = "") {
+  const params = new URLSearchParams(query);
+  const data = await api("/games", { date: params.get("date") || "" });
+  const render = (d) => {
+    const nav = (date, label) => (date ? `<a class="tabs" href="#/games?date=${date}"><button type="button" tabindex="-1">${label}</button></a>` : "");
+    const rows = d.games.map((g) => {
+      const live = g.status === 2, done = g.status === 3, o = g.odds || {};
+      const score = (s) => (g.status === 1 ? "" : s.score);
+      const won = (s, other) => (done && s.score > other.score ? " w" : done ? " dim" : "");
+      const rec = (s) => `<span class="dim">${s.wins}-${s.losses}</span>`;
+      const model = done ? (g.pregame == null ? "–" : `<span class="dim">Pre</span> ${fav(g.pregame, g)}`) : fav(g.wp, g);
+      // Markets as the same side the model favours, so the three line up.
+      const side = (p) => (p == null || g.wp == null ? "–" : pct(g.wp >= 0.5 ? p : 1 - p));
+      return `<tr data-game="${g.id}" class="${live ? "live" : ""}">
+        <td class="l ${live ? "amb" : "dim"}">${statusText(g)}</td>
+        <td class="l${won(g.away, g.home)}"><a href="#/teams/${g.away.team}">${g.away.team}</a> ${rec(g.away)}</td><td class="big${won(g.away, g.home)}">${score(g.away)}</td>
+        <td class="dim">@</td>
+        <td class="l${won(g.home, g.away)}"><a href="#/teams/${g.home.team}">${g.home.team}</a> ${rec(g.home)}</td><td class="big${won(g.home, g.away)}">${score(g.home)}</td>
+        <td class="l w">${model}</td>
+        <td class="l pre hide-sm">${g.wp == null || done ? "" : `<span class="amb">${blocks(Math.max(g.wp, 1 - g.wp), 10)}</span>`}</td>
+        <td class="w">${side(o.kalshi)}</td><td class="w">${side(o.polymarket)}</td>
+        <td class="hide-sm">${done ? "" : spread(g.expected_margin, g)}</td>
+        <td class="l dim hide-sm">${esc(g.tv.join(", "))}</td></tr>`;
+    }).join("");
+    const title = day(d.date, { weekday: "short", month: "short", day: "numeric" });
+    app.innerHTML = `<section class="p"><h2>Games · ${title} ${info("Win %: AvPM of tonight's active players (by recent minutes), the score and the clock. Kalshi and Polymarket are each market's price for the same team.")}
+      <span class="ctl">${nav(d.prev, "‹ Prev")}${d.date !== d.today ? nav(d.today, "Today") : ""}${nav(d.next, "Next ›")}</span></h2>
+      <div class="scroll"><table class="t games"><thead><tr><th class="l"></th><th class="l">Away</th><th></th><th></th><th class="l">Home</th><th></th>
+        <th class="l">Win %</th><th class="l hide-sm"></th><th>Kalshi</th><th>Poly</th><th class="hide-sm" title="Expected final margin, home team">Spread</th><th class="l hide-sm">TV</th></tr></thead>
+      <tbody>${rows || `<tr><td class="l dim" colspan="12">No Games</td></tr>`}</tbody></table></div></section>`;
+    app.querySelectorAll("tr[data-game]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = `#/game/${tr.dataset.game}`; }));
+  };
+  render(data);
+  resizers = [];
+  if (data.games.some((g) => g.status === 2 || (g.status === 1 && new Date(g.start) - Date.now() < 3600e3))) {
+    every(20000, () => api("/games", { date: data.date }).then(render).catch(() => {}));
+  }
+}
+
+const GAME_TABS = [["overview", "Overview"], ["players", "Players"], ["plays", "Play-By-Play"], ["stats", "Team Stats"], ["odds", "Odds"]];
+
+async function gameView(id, tab = "overview") {
+  let g = await api(`/games/${id}`);
+  const box = (s) => {
+    const played = s.players.filter((p) => p.played), rest = s.players.filter((p) => !p.played);
+    const line = (p) => `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a>${p.starter ? ` <span class="dim">${esc(p.pos)}</span>` : ""}${p.on && g.status === 2 ? ` <span class="amb" title="On the floor">●</span>` : ""}</td>
+      <td>${fx(p.min)}</td><td class="big">${p.pts}</td><td>${p.reb}</td><td>${p.ast}</td><td class="hide-sm">${p.stl}</td><td class="hide-sm">${p.blk}</td><td class="hide-sm">${p.tov}</td>
+      <td class="hide-sm">${p.fgm}-${p.fga}</td><td class="hide-sm">${p.fg3m}-${p.fg3a}</td><td class="hide-sm">${p.ftm}-${p.fta}</td><td class="${tone(p.pm)}">${sg(p.pm, 0)}</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td></tr>`;
+    const dnp = rest.map((p) => `<tr><td class="l dim">${esc(p.name)}</td><td class="l dim wrap" colspan="12">${esc(p.reason || "DNP")}</td></tr>`).join("");
+    return `<section class="p"><h2>${esc(s.city)} ${esc(s.name)} <span class="ctl dim">${s.score ?? ""}</span></h2><div class="scroll"><table class="t cols">
+      <colgroup><col>${[52, 44, 44, 44, 44, 44, 44, 64, 56, 56, 52, 64].map((w) => `<col style="width:${w}px">`).join("")}</colgroup>
+      <thead><tr><th class="l">Player</th><th>Min</th><th>Pts</th><th>Reb</th><th>Ast</th><th class="hide-sm">Stl</th><th class="hide-sm">Blk</th><th class="hide-sm">TO</th><th class="hide-sm">FG</th><th class="hide-sm">3P</th><th class="hide-sm">FT</th><th>+/−</th><th>AvPM</th></tr></thead>
+      <tbody>${played.map(line).join("")}${dnp}</tbody></table></div></section>`;
+  };
+  const expected = (s) => `<section class="p"><h2>${esc(s.city)} ${esc(s.name)} ${info("Minutes from the last 5 games, with anyone out removed and the rest scaled to 240.")}</h2><table class="t cols">
+    <colgroup><col><col style="width:80px"><col style="width:80px"><col style="width:96px"></colgroup>
+    <thead><tr><th class="l">Player</th><th>Min</th><th>AvPM</th><th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th></tr></thead><tbody>
+    ${s.strength.rotation.map((p) => `<tr data-id="${p.id}"><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td>${fx(p.min)}</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="big ${tone(p.avpm)}">${sg((p.avpm * p.min) / 48)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="4">No Rotation Yet</td></tr>`}</tbody></table></section>`;
+  const out = () => {
+    const rows = [g.away, g.home].flatMap((s) => s.strength.out.map((p) => `<tr><td class="l">${s.team}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td></tr>`));
+    const rating = (s) => (s.strength.going_in != null ? "" : `<div><dt>${s.team}</dt><dd><span class="${tone(s.strength.rating)}">${sg(s.strength.rating)}</span>${s.strength.full != null && Math.abs(s.strength.full - s.strength.rating) > 0.005 ? ` <span class="dim">(Full ${sg(s.strength.full)})</span>` : ""}</dd></div>`);
+    return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}</h2>
+      <dl class="kv one">${rating(g.away)}${rating(g.home)}</dl>
+      <table class="t"><tbody>${rows.join("") || `<tr><td class="l dim">${g.actives ? "Nobody From The Rotation" : "Rosters Not Posted Yet"}</td></tr>`}</tbody></table></section>`;
+  };
+  const teamStats = () => {
+    const a = g.away.stats, h = g.home.stats;
+    if (!a || !h) return "";
+    const pc = (m, x) => (x ? `${((m / x) * 100).toFixed(1)}` : "–");
+    const row = (label, av, hv, better = 1) => `<tr><td class="${(av - hv) * better > 0 ? "w" : "dim"}">${av}</td><td class="l dim">${label}</td><td class="${(hv - av) * better > 0 ? "w" : "dim"}">${hv}</td></tr>`;
+    return `<section class="p"><h2>Team Stats</h2><table class="t cmp"><thead><tr><th>${g.away.team}</th><th class="l"></th><th>${g.home.team}</th></tr></thead><tbody>
+      ${row("FG%", pc(a.fgm, a.fga), pc(h.fgm, h.fga))}${row("3P", `${a.fg3m}-${a.fg3a}`, `${h.fg3m}-${h.fg3a}`, 0)}${row("FT", `${a.ftm}-${a.fta}`, `${h.ftm}-${h.fta}`, 0)}
+      ${row("Rebounds", a.reb, h.reb)}${row("Off Reb", a.oreb, h.oreb)}${row("Assists", a.ast, h.ast)}${row("Turnovers", a.tov, h.tov, -1)}${row("Steals", a.stl, h.stl)}${row("Blocks", a.blk, h.blk)}
+      ${row("Paint", a.paint, h.paint)}${row("Fast Break", a.fast, h.fast)}${row("2nd Chance", a.second, h.second)}${row("Off TO", a.off_tov, h.off_tov)}${row("Bench", a.bench, h.bench)}
+      ${row("Biggest Lead", a.lead, h.lead)}${row("Best Run", a.run, h.run)}</tbody></table></section>`;
+  };
+  const swings = () => {
+    const top = [...g.plays].filter((p) => p.swing).sort((x, y) => Math.abs(y.swing) - Math.abs(x.swing)).slice(0, 6);
+    if (!top.length) return "";
+    return `<section class="p"><h2>Biggest Swings ${info("Plays that moved the win probability most.")}</h2><table class="t"><tbody>
+      ${top.map((p) => `<tr><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l wrap">${esc(p.desc)}</td><td class="big">${sg(Math.abs(p.swing) * 100, 0)} ${p.swing > 0 ? g.home.team : g.away.team}</td></tr>`).join("")}</tbody></table></section>`;
+  };
+  const playRows = (filter) => {
+    let list = [...g.plays].reverse();
+    if (filter === "scoring") list = list.filter((p) => p.score);
+    if (filter === "swings") list = list.filter((p) => Math.abs(p.swing || 0) >= 0.03);
+    return list.slice(0, 400).map((p) => `<tr${p.score ? "" : ' class="quiet"'}><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l">${p.team || ""}</td><td class="l wrap">${esc(p.desc)}</td>
+      <td class="w">${p.sa}-${p.sh}</td><td>${fav(p.wp, g)}</td></tr>`).join("") || `<tr><td class="l dim">Nothing Yet</td></tr>`;
+  };
+  const hero = () => {
+    const live = g.status === 2, o = g.odds || {};
+    const side = (s, right) => `<div class="side${right ? " r" : ""}"><a href="#/teams/${s.team}"><b>${s.team}</b></a><span>${esc(s.name)}</span><span class="dim">${s.wins}-${s.losses}</span></div>`;
+    const score = g.status === 1 ? `<span class="vs">${tipTime(g.start)}</span>` : `<span class="${g.away.score > g.home.score ? "w" : ""}">${g.away.score}</span><span class="dim">–</span><span class="${g.home.score > g.away.score ? "w" : ""}">${g.home.score}</span>`;
+    const mkt = (k) => (o[k]?.price == null ? "–" : `<a href="${esc(o[k].url)}" target="_blank" rel="noopener">${fav(o[k].price, g)}</a>`);
+    return `<section class="p scoreboard">${side(g.away)}<div class="mid"><div class="score">${score}</div><div class="${live ? "amb" : "dim"}">${g.status === 1 ? day(g.date, { weekday: "short", month: "short", day: "numeric" }) : statusText(g)}${g.arena ? ` · ${esc(g.arena)}` : ""}</div></div>${side(g.home, true)}
+      <dl class="kv strip five">
+        <div><dt>WIN % ${info("AvPM of the active players, the score and the clock.")}</dt><dd>${fav(g.wp.now, g)}</dd></div>
+        <div><dt>KALSHI</dt><dd>${mkt("kalshi")}</dd></div><div><dt>POLYMARKET</dt><dd>${mkt("polymarket")}</dd></div>
+        <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div>
+      </dl></section>`;
+  };
+
+  const lineScore = () => {
+    const n = Math.max(4, g.away.periods.length, g.home.periods.length);
+    const head = Array.from({ length: n }, (_, i) => `<th>${i < 4 ? `Q${i + 1}` : `OT${i > 4 ? i - 3 : ""}`}</th>`).join("");
+    const row = (s) => `<tr><td class="l w"><a href="#/teams/${s.team}">${s.team}</a></td>${Array.from({ length: n }, (_, i) => `<td>${g.status === 2 && i + 1 > g.period ? "" : s.periods[i] ?? ""}</td>`).join("")}<td class="big">${s.score ?? ""}</td></tr>`;
+    return `<section class="p"><h2>Score</h2><div class="scroll"><table class="t"><thead><tr><th class="l"></th>${head}<th>T</th></tr></thead><tbody>${row(g.away)}${row(g.home)}</tbody></table></div></section>`;
+  };
+  const leaders = () => {
+    const top = (s) => [...s.players].filter((p) => p.played).sort((x, y) => y.pts - x.pts || y.reb + y.ast - x.reb - x.ast).slice(0, 3);
+    const rows = [g.away, g.home].flatMap((s) => top(s).map((p, i) => `<tr data-id="${p.id}"><td class="l">${i ? "" : s.team}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="big">${p.pts}</td><td>${p.reb}</td><td>${p.ast}</td><td class="hide-sm dim">${p.fgm}-${p.fga}</td><td class="${tone(p.pm)}">${sg(p.pm, 0)}</td></tr>`));
+    return rows.length ? `<section class="p"><h2>Leaders <span class="ctl"><a class="tabs" href="#/game/${id}/players"><button type="button" tabindex="-1">Box Score</button></a></span></h2><table class="t"><thead><tr><th class="l"></th><th class="l"></th><th>Pts</th><th>Reb</th><th>Ast</th><th class="hide-sm">FG</th><th>+/−</th></tr></thead><tbody>${rows.join("")}</tbody></table></section>` : "";
+  };
+  const odds = () => {
+    const o = g.odds || {};
+    const first = (pts) => (pts?.length ? pts[0][1] : null);
+    const rows = [["AvPM", g.wp.now, g.wp.pregame, null, null], ...[["Kalshi", "kalshi"], ["Polymarket", "polymarket"]].filter(([, k]) => o[k]).map(([l, k]) => [l, o[k].price, first(o[k].history), o[k].volume, o[k].url])];
+    const gap = (p) => { if (p == null || g.wp.now == null) return "–"; const d = Math.round((p - g.wp.now) * 100); return d ? sg(d, 0) : "0"; };
+    return `<section class="p"><h2>Odds ${info("Each source's chance for the same team. Gap: market minus the model, in points.")}</h2><div class="scroll"><table class="t"><thead><tr><th class="l">Source</th><th>Now</th><th>Pregame</th><th>Gap</th><th class="hide-sm">Volume</th><th class="l"></th></tr></thead><tbody>
+      ${rows.map(([l, now, pre, vol, url]) => `<tr><td class="l w">${l}</td><td class="big">${fav(now, g)}</td><td>${fav(pre, g)}</td><td>${l === "AvPM" ? "" : gap(now)}</td><td class="hide-sm dim">${vol == null ? "" : `$${int(vol)}`}</td><td class="l">${url ? `<a class="amb" href="${esc(url)}" target="_blank" rel="noopener">Market</a>` : ""}</td></tr>`).join("")}
+      </tbody></table></div><dl class="kv"><div><dt>SPREAD</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div><div><dt>RATING EDGE</dt><dd>${g.home.team} ${sg(g.wp.diff)}</dd></div></dl></section>`;
+  };
+  const chartPanel = () => `<section class="p"><h2>Win Probability ${info("The model's chance for each side through the game, with each market's price at that moment. Hover for the play.")}</h2><div class="legend picks" id="wplegend">${SOURCES.filter(([k]) => k === "model" || g.odds?.[k]).map(([k, l, c]) => `<button type="button" data-k="${k}" aria-pressed="${wpShown.has(k)}"><i style="background:${c}"></i>${l}</button>`).join("")}</div><div class="chart" id="wpchart"></div></section>`;
+  const playsPanel = () => `<section class="p"><h2>Play-By-Play <span class="ctl">${tabs("pfilter", [["all", "All"], ["scoring", "Scoring"], ["swings", "Swings"]], filter)}</span></h2><div class="scroll"><table class="t plays"><thead><tr><th class="l">Clock</th><th class="l"></th><th class="l">Play</th><th>${g.away.team}-${g.home.team}</th><th>Win %</th></tr></thead><tbody id="plays">${playRows(filter)}</tbody></table></div></section>`;
+
+  const tabList = () => (g.status === 1 ? GAME_TABS.filter(([k]) => ["overview", "players", "odds"].includes(k)) : GAME_TABS);
+  if (!tabList().some(([k]) => k === tab)) tab = "overview";
+  let filter = "all";
+  const body = () => {
+    const pre = g.status === 1;
+    const rosters = () => (g.away.players.length ? box(g.away) + box(g.home) : expected(g.away) + expected(g.home));
+    if (tab === "players") return `<div class="stack">${pre ? rosters() : box(g.away) + box(g.home)}</div>`;
+    if (tab === "plays") return playsPanel();
+    if (tab === "stats") return `<div class="grid"><div class="stack">${teamStats()}</div><div class="stack">${lineScore()}</div></div>`;
+    if (tab === "odds") return odds();
+    if (pre) return `<div class="grid"><div class="stack">${rosters()}</div><div class="stack">${out()}</div></div>`;
+    return `${chartPanel()}<div class="grid"><div class="stack">${lineScore()}${leaders()}</div><div class="stack">${out()}${swings()}</div></div>`;
+  };
+  const paint = () => {
+    app.innerHTML = `${hero()}${pageTabs(`#/game/${id}`, tabList(), tab)}<div id="gbody">${body()}</div>`;
+    app.querySelectorAll("#gbody tbody").forEach(goRow);
+    const chart = document.getElementById("wpchart");
+    if (chart) {
+      wpChart(chart, g);
+      document.getElementById("wplegend").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-k]");
+        if (!b) return;
+        const k = b.dataset.k;
+        if (wpShown.has(k) && wpShown.size === 1) return; // keep at least one line
+        wpShown.has(k) ? wpShown.delete(k) : wpShown.add(k);
+        b.setAttribute("aria-pressed", String(wpShown.has(k)));
+        try { localStorage.setItem("wpShown", JSON.stringify([...wpShown])); } catch {}
+        wpChart(chart, g);
+      });
+    } else resizers = [];
+    if (document.getElementById("pfilter")) onTabs("pfilter", (v) => { filter = v; document.getElementById("plays").innerHTML = playRows(filter); });
+  };
+  paint();
+  if (g.status !== 3) {
+    every(g.status === 2 ? 15000 : 60000, async () => {
+      const next = await api(`/games/${id}`).catch(() => null);
+      if (!next) return;
+      if (next.status !== g.status) return route(); // tip-off or the final buzzer: rebuild the page
+      g = next;
+      const y = scrollY;
+      paint();
+      scrollTo(0, y);
+    });
+  }
+}
+
+// Home win probability over the game, with each market alongside.
+// Which lines the chart shows: picked in its legend, remembered in this browser.
+const wpShown = new Set((() => { try { return JSON.parse(localStorage.getItem("wpShown")) || 0; } catch { return 0; } })() || ["model", "kalshi", "polymarket"]);
+
+function wpChart(el, g) {
+  const series = [];
+  if (wpShown.has("model")) series.push({ key: "model", pts: g.wp.series.map(([t, p]) => [t, p]) });
+  for (const k of ["kalshi", "polymarket"]) if (wpShown.has(k) && g.odds?.[k]?.history?.length) series.push({ key: k, pts: g.odds[k].history });
+  if (!series.length) { el.innerHTML = `<p class="msg">PICK A LINE ABOVE</p>`; resizers = []; return; }
+  const meta = Object.fromEntries(SOURCES.map(([k, l, c, w, short]) => [k, { l, c, w, short }]));
+  const lastT = Math.max(...series.flatMap((s) => s.pts.map((p) => p[0])), 0);
+  const len = Math.max(2880, g.period > 4 ? 2880 + (g.period - 4) * 300 : 0, lastT);
+  const now = g.status === 2 ? Math.min(len, Math.max(lastT, ...g.plays.slice(-1).map((p) => p.t))) : lastT;
+  const at = (pts, t) => { let v = null; for (const [x, p] of pts) { if (x > t) break; v = p; } return v; };
+  const draw = () => {
+    const w = Math.max(320, el.clientWidth - 16), h = Math.round(Math.min(340, Math.max(220, w * 0.34)));
+    const m = { t: 14, r: w < 600 ? 104 : 128, b: 22, l: 40 };
+    const X = (t) => m.l + (t / len) * (w - m.l - m.r), Y = (p) => m.t + (1 - p) * (h - m.t - m.b);
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${g.home.team} win probability through the game">`;
+    for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+      const label = p === 0.5 ? "50" : p > 0.5 ? `${Math.round(p * 100)}` : `${Math.round((1 - p) * 100)}`;
+      s += `<line class="${p === 0.5 ? "zero" : "grid-l"}" x1="${m.l}" x2="${w - m.r}" y1="${Y(p)}" y2="${Y(p)}"/><text x="${m.l - 6}" y="${Y(p)}" dy="0.32em" text-anchor="end">${label}</text>`;
+    }
+    s += `<text class="side" x="${m.l + 4}" y="${m.t + 10}">${g.home.team}</text><text class="side" x="${m.l + 4}" y="${h - m.b - 4}">${g.away.team}</text>`;
+    for (let q = 1; q < 4; q++) s += `<line class="season" x1="${X(q * 720)}" x2="${X(q * 720)}" y1="${m.t}" y2="${h - m.b}"/>`;
+    for (let q = 0; q < 4; q++) s += `<text x="${X(q * 720 + 360)}" y="${h - 6}" text-anchor="middle">Q${q + 1}</text>`;
+    for (let o = 0; 2880 + o * 300 < len; o++) s += `<line class="season" x1="${X(2880 + o * 300)}" x2="${X(2880 + o * 300)}" y1="${m.t}" y2="${h - m.b}"/><text x="${X(2880 + o * 300 + 150)}" y="${h - 6}" text-anchor="middle">OT${o ? o + 1 : ""}</text>`;
+    const ends = [];
+    for (const se of [...series].reverse()) {
+      const { c, w: sw } = meta[se.key];
+      const pts = [...se.pts];
+      if (g.status === 2 && pts.length) pts.push([now, pts.at(-1)[1]]); // carry the latest value to now
+      const d = pts.map(([t, p], i) => `${i ? "L" : "M"}${X(t).toFixed(1)},${Y(p).toFixed(1)}`).join("");
+      s += `<path d="${d}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+      const [t, p] = pts.at(-1);
+      ends.push({ key: se.key, x: X(t), y: Y(p), p, c });
+    }
+    // Direct labels at the line ends, nudged apart so they don't overlap.
+    ends.sort((a, b) => a.y - b.y);
+    ends.forEach((e, i) => { e.ly = i ? Math.max(e.y, ends[i - 1].ly + 13) : e.y; });
+    const over = (ends.at(-1)?.ly ?? 0) - (h - m.b);
+    if (over > 0) ends.forEach((e) => { e.ly = Math.max(m.t, e.ly - over); }); // keep them inside the plot
+    for (const e of ends) {
+      const ly = e.ly;
+      s += `<circle cx="${e.x}" cy="${e.y}" r="3" fill="${e.c}"/><text class="end" x="${w - m.r + 8}" y="${ly}" dy="0.32em" style="fill:${e.c}">${meta[e.key].short} ${fav(e.p, g)}</text>`;
+    }
+    s += `<g class="hov" style="display:none"><line class="cross" y1="${m.t}" y2="${h - m.b}"/>${series.map((se) => `<circle r="4" fill="${meta[se.key].c}"/>`).join("")}</g>`;
+    s += `<rect x="${m.l}" y="0" width="${w - m.l - m.r}" height="${h}" fill="transparent" style="cursor:crosshair"/></svg>`;
+    el.innerHTML = s;
+    const svg = el.querySelector("svg"), hov = svg.querySelector(".hov"), cross = hov.querySelector("line"), dots = hov.querySelectorAll("circle");
+    svg.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) / r.width) * w;
+      const t = Math.max(0, Math.min(now || len, ((px - m.l) / (w - m.l - m.r)) * len));
+      hov.style.display = "";
+      cross.setAttribute("x1", X(t)); cross.setAttribute("x2", X(t));
+      const vals = series.map((se, k) => { const v = at(se.pts, t); dots[k].setAttribute("cx", X(t)); dots[k].setAttribute("cy", v == null ? -99 : Y(v)); return [se.key, v]; });
+      const play = [...g.plays].reverse().find((p) => p.t <= t);
+      showTip(`<b>${clockAt(t)}${play ? ` · ${g.away.team} ${play.sa}–${play.sh} ${g.home.team}` : ""}</b>
+        ${vals.map(([k, v]) => `<span><i style="color:${meta[k].c}">${meta[k].l}</i>${fav(v, g)}</span>`).join("")}${play ? `<span class="wrap">${esc(play.desc)}</span>` : ""}`, e);
+    });
+    svg.addEventListener("pointerleave", () => { hov.style.display = "none"; hideTip(); });
+  };
+  draw();
+  resizers = [draw];
+}
+
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
+const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
 let index = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index) return index;
@@ -875,7 +1134,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.closest("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
-  const nav = { 1: "#/", 2: "#/teams", 3: "#/film" }[e.key];
+  const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film" }[e.key];
   if (nav) location.hash = nav;
 });
 
@@ -887,11 +1146,14 @@ const routes = [
   [/^#\/teams\/([A-Z]{3})(?:\/([a-z]+))?(?:\?(.*))?$/, teamView, "teams"],
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],
+  [/^#\/games(?:\?(.*))?$/, gamesView, "games"],
+  [/^#\/game\/(\d{10})(?:\/([a-z]+))?$/, gameView, "games"],
   [/^#\/film(?:\?(.*))?$/, filmView, "film"],
   [/^#\/api$/, apiView, "api"],
 ];
 async function route() {
   hideTip();
+  clearInterval(poll);
   resizers = [];
   if (!overlay.hidden) closeClip();
   const hash = location.hash || "#/";
@@ -899,7 +1161,7 @@ async function route() {
   document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === nav));
   // Switching tabs on the same player or team keeps the scroll position.
   const entity = hash.split("?")[0].split("/").slice(0, 3).join("/");
-  const sameEntity = entity === lastEntity && /^#\/(player|teams)\/\w/.test(hash);
+  const sameEntity = entity === lastEntity && /^#\/(player|teams|game)\/\w/.test(hash);
   lastEntity = entity;
   let keep;
   try {

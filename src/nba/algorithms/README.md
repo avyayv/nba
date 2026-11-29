@@ -11,6 +11,7 @@ files in this order; each one is short and starts with its own derivation.
 | 4 | [`filters.py`](filters.py) | Two projections per stat: an exponential decay and a Kalman filter |
 | 5 | [`projections.py`](projections.py) | Tuning both filters, then blending them into one projection |
 | 6 | [`avpm.py`](avpm.py) | Box AvPM, on/off AvPM, and the blend into AvPM |
+| 7 | [`winprob.py`](winprob.py) | In-game win probability from the score, the clock and both teams' active AvPM |
 
 Data collection (the NBA API client, game parsing, possession credit, garbage time) is
 in [`../data/`](../data). Wiring it all together each night is in

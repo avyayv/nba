@@ -255,3 +255,44 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .chart text.pm { fill: #000; font-size: 10px; font-weight: 600; pointer-events: none; }
 .chart rect.stint, .chart rect.cell { cursor: crosshair; }
 .chart rect.stint:hover, .chart rect.cell:hover { stroke: var(--w); stroke-width: 1; }
+
+/* Games: the day's list and one game's page. */
+.t.games tr[data-game] { cursor: pointer; }
+.t.games tr.live td:first-child { box-shadow: inset 2px 0 0 var(--amb); }
+.t .w { color: var(--w); }
+.t.plays .quiet td { color: var(--dim); }
+.t.plays .quiet td.w { color: var(--dim); }
+.t.cmp td { padding: 2px 12px; }
+.t.cmp td:first-child, .t.cmp th:first-child { text-align: right; }
+.t.cmp td:nth-child(2) { text-align: center; }
+.chart text.side { fill: #5a5a5a; font: 600 11px var(--mono); }
+.tip .wrap { display: block; max-width: 320px; white-space: normal; color: var(--dim); }
+.p.scoreboard { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px 18px; padding-top: 10px; }
+.scoreboard .side { display: grid; gap: 0; padding: 0 12px; }
+.scoreboard .side.r { text-align: right; }
+.scoreboard .side b { font-size: 28px; color: var(--w); line-height: 1.1; }
+.scoreboard .side span { text-transform: uppercase; }
+.scoreboard .mid { text-align: center; text-transform: uppercase; }
+.scoreboard .score { display: flex; gap: 14px; justify-content: center; font-size: 46px; font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; color: var(--amb); }
+.scoreboard .score .w { color: var(--w); }
+.scoreboard .score .vs { font-size: 28px; }
+.scoreboard .kv.strip { grid-column: 1 / -1; border-top: 1px solid var(--line); margin-top: 8px; }
+.kv.strip.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.kv.strip dd a { color: inherit; }
+.kv.strip dd a:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .scoreboard .side { padding: 0 4px; }
+  .scoreboard .side b { font-size: 20px; }
+  .scoreboard .score { font-size: 32px; gap: 8px; }
+  .kv.strip.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.legend.picks { gap: 6px; padding: 6px 8px 0; }
+.legend.picks button { all: unset; cursor: pointer; padding: 1px 8px; border: 1px solid var(--line); color: var(--w); }
+.legend.picks button[aria-pressed="false"] { color: var(--dim); }
+.legend.picks button[aria-pressed="false"] i { opacity: 0.25; }
+.legend.picks button:hover { border-color: var(--dim); }
+.legend.picks button:focus-visible { outline: 1px solid var(--amb); }
+/* Tables that sit one above another (two teams) share column widths so they line up. */
+.t.cols { table-layout: fixed; width: 100%; }
+.t.cols td.l, .t.cols th.l { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .t.cols { table-layout: auto; } .t.cols col { width: auto !important; } }
