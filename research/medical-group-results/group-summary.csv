@@ -1,0 +1,25 @@
+group,missed_player_games,spells,unique_players,same_season_returns,median_days_to_observed_return,median_coded_misses,next5_windows,next5_players,mean_box_error
+symptom only,6585,2364,563,2076,3.0,1.0,249.0,166.0,0.029
+ligament/capsule,9798,1601,586,1337,6.0,3.0,204.0,140.0,0.09
+illness,1611,992,467,936,3.0,1.0,140.0,114.0,0.209
+management only,3429,862,224,762,2.0,1.0,208.0,70.0,-0.2
+muscle/strain,5316,813,402,705,10.0,4.0,160.0,120.0,0.089
+soft-tissue contusion,1833,723,332,669,3.0,1.0,112.0,89.0,-0.079
+tendon disorder,2022,235,126,174,4.5,2.0,23.0,18.0,-0.135
+multiple reported groups,327,233,176,173,18.0,9.0,26.0,26.0,0.467
+fracture,2447,157,130,112,27.0,11.0,11.0,11.0,0.144
+procedure only,3894,135,101,87,33.0,16.0,16.0,16.0,0.078
+brain/concussion,297,87,73,82,5.0,2.0,7.0,7.0,
+unspecified/other,429,83,72,76,3.0,1.0,4.0,4.0,
+bone bruise,530,66,51,57,11.0,5.0,9.0,9.0,
+fascia,214,49,22,39,2.0,1.0,6.0,2.0,
+bone stress,1032,39,31,22,37.5,17.0,1.0,1.0,
+bursa/synovium,116,32,24,24,4.0,3.0,3.0,3.0,
+meniscus/cartilage/labrum,728,30,26,11,58.0,23.5,1.0,1.0,
+skin/wound,70,28,27,24,4.5,2.0,3.0,3.0,
+joint instability,322,28,22,20,21.5,10.0,3.0,2.0,
+other named condition,174,26,24,21,7.0,4.0,3.0,3.0,
+nerve,158,16,9,13,10.0,4.0,10.0,4.0,
+disc,182,12,10,6,30.0,10.5,,,
+eye/dental/organ,70,5,5,5,3.0,2.0,,,
+vascular/medical,95,2,2,0,,43.5,,,
