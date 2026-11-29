@@ -1,4 +1,4 @@
-# apm.avyayv.com: nginx serves the front end and proxies /api and /data to the api, which
+# nba.avyayv.com: nginx serves the front end and proxies /api and /data to the api, which
 # reads the database (data/nba.duckdb) and keeps the Film Room clip index fresh; the
 # worker rebuilds the database every night.
 services:
@@ -13,12 +13,12 @@ services:
       - traefik-network
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.apm-http.rule=Host(`apm.avyayv.com`)"
-      - "traefik.http.routers.apm-http.entrypoints=web"
-      - "traefik.http.routers.apm.rule=Host(`apm.avyayv.com`)"
-      - "traefik.http.routers.apm.entrypoints=websecure"
-      - "traefik.http.routers.apm.tls.certresolver=letsencrypt"
-      - "traefik.http.services.apm.loadbalancer.server.port=80"
+      - "traefik.http.routers.nba-http.rule=Host(`nba.avyayv.com`)"
+      - "traefik.http.routers.nba-http.entrypoints=web"
+      - "traefik.http.routers.nba.rule=Host(`nba.avyayv.com`)"
+      - "traefik.http.routers.nba.entrypoints=websecure"
+      - "traefik.http.routers.nba.tls.certresolver=letsencrypt"
+      - "traefik.http.services.nba.loadbalancer.server.port=80"
 
   api:
     build:

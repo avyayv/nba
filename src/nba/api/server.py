@@ -165,7 +165,7 @@ def index() -> dict:
     }
 
 
-def llms_txt(base: str = "https://apm.avyayv.com") -> str:
+def llms_txt(base: str = "https://nba.avyayv.com") -> str:
     """A plain-text guide for agents, generated from ENDPOINTS so it can't drift."""
     lines = [
         "# AvPM (Avyay Plus-Minus)",

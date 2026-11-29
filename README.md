@@ -2,7 +2,7 @@
 
 **AvPM (Avyay Plus-Minus)**: NBA player impact ratings built straight from the NBA's own
 live play-by-play feed, plus RAPM, team ratings and a Film Room of recent video clips.
-Everything is on [apm.avyayv.com](https://apm.avyayv.com), in a JSON API, and in a CLI.
+Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in a CLI.
 
 - **AvPM:** a rebuild of DARKO's daily plus-minus (DPM). It projects each player's
   next-game box score and blends that with play-by-play impact.
@@ -61,7 +61,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/schema` | every table and view, with columns and row counts |
 | `/api/meta`, `/api/method`, `/api/health` | coverage, model and accuracy, liveness |
 
-The `nba` command wraps every endpoint. It talks to apm.avyayv.com by default
+The `nba` command wraps every endpoint. It talks to nba.avyayv.com by default
 (`--api` or `NBA_API` to change it), reads a local database with `--db data/nba.duckdb`,
 and prints raw JSON with `--json`:
 
@@ -240,7 +240,7 @@ and swaps it in when it finishes, so the API never sees a half-built database an
 failed night leaves the last good one. The Film Room's clip index, refreshed every 30
 minutes, is a separate SQLite file (`data/clips.sqlite3`).
 
-## Website (apm.avyayv.com)
+## Website (nba.avyayv.com)
 
 `uv run darko publish` scores today's ratings, writes the site's pages into the
 database and the front end to `output/site/`. The front end (`site/`) is plain HTML,
@@ -275,7 +275,7 @@ terminal: amber on black, every label in Title Case, keyboard driven (`/` to sea
 `deploy/` runs it on the Hetzner box behind Traefik (`/home/avyay/apm.avyayv.com`):
 
 - `web`: nginx serving the front end in `site/current` and proxying `/api` and `/data`,
-  routed for `apm.avyayv.com`.
+  routed for `nba.avyayv.com`.
 - `api`: `nba serve`, the JSON API and pages, read from `data/nba.duckdb`. It also
   refreshes the Film Room from ESPN every 30 minutes into `data/clips.sqlite3`.
 - `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`

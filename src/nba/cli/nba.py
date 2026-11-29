@@ -1,7 +1,7 @@
 """``nba``: everything the site shows, from a terminal (and for agents).
 
 Each command is one API call. It hits the public API (``--api``, default
-https://apm.avyayv.com) or, with ``--db data/nba.duckdb``, reads the database
+https://nba.avyayv.com) or, with ``--db data/nba.duckdb``, reads the database
 ``darko publish`` builds, without any server. ``--json`` prints the raw response.
 
     nba players --team SAS          nba player wembanyama        nba movers
@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-DEFAULT_API = os.environ.get("NBA_API", "https://apm.avyayv.com")
+DEFAULT_API = os.environ.get("NBA_API", "https://nba.avyayv.com")
 
 
 def sg(v, d: int = 2) -> str:
