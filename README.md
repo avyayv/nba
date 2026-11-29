@@ -244,9 +244,10 @@ minutes, is a separate SQLite file (`data/clips.sqlite3`).
 
 `uv run darko publish` scores today's ratings, writes the site's pages into the
 database and the front end to `output/site/`. The front end (`site/`) is plain HTML,
-CSS and JS over the pages at `/data/` (served from the database) and `/api`. It is styled like a market
-terminal: amber on black, every label in Title Case, keyboard driven (`/` to search,
-`1`–`6` to switch pages, `N`/`P`/`Esc` in the video player).
+CSS and JS over the pages at `/data/` (served from the database) and `/api`. It is styled
+like a market terminal: amber on black, every label in Title Case, keyboard driven (`/` to
+search, `1`–`3` for Players, Teams and Film, `N`/`P`/`Esc` in the video player). RAPM,
+Method and API are linked from the footer.
 
 - **Players:** sortable AvPM table with trend sparklines, 30-day movers, the AvPM
   distribution and top teams.
