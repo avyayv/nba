@@ -26,15 +26,19 @@
     <nav class="keys" aria-label="Pages">
       <a href="#/" data-nav="players"><b>1</b> Players</a>
       <a href="#/teams" data-nav="teams"><b>2</b> Teams</a>
-      <a href="#/rapm" data-nav="rapm"><b>3</b> RAPM</a>
-      <a href="#/method" data-nav="method"><b>4</b> Method</a>
-      <a href="#/film" data-nav="film"><b>5</b> Film</a>
-      <a href="#/api" data-nav="api"><b>6</b> API</a>
+      <a href="#/film" data-nav="film"><b>3</b> Film</a>
       <span class="thru" id="thru"></span>
     </nav>
   </header>
   <main id="app" tabindex="-1"><p class="msg">LOADING…</p></main>
-  <footer class="status" id="status"></footer>
+  <footer class="status">
+    <nav aria-label="More">
+      <a href="#/rapm" data-nav="rapm">RAPM</a>
+      <a href="#/method" data-nav="method">Method</a>
+      <a href="#/api" data-nav="api">API</a>
+      <a href="/llms.txt">llms.txt</a>
+    </nav>
+  </footer>
   <div class="tip" id="tip" role="status" hidden></div>
   <div class="overlay" id="player" hidden></div>
   <script type="module" src="app.js"></script>

@@ -875,7 +875,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.closest("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
-  const nav = { 1: "#/", 2: "#/teams", 3: "#/rapm", 4: "#/method", 5: "#/film", 6: "#/api" }[e.key];
+  const nav = { 1: "#/", 2: "#/teams", 3: "#/film" }[e.key];
   if (nav) location.hash = nav;
 });
 
@@ -896,7 +896,7 @@ async function route() {
   if (!overlay.hidden) closeClip();
   const hash = location.hash || "#/";
   const [re, view, nav] = routes.find(([r]) => r.test(hash)) || routes[0];
-  document.querySelectorAll(".keys a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === nav));
+  document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === nav));
   // Switching tabs on the same player or team keeps the scroll position.
   const entity = hash.split("?")[0].split("/").slice(0, 3).join("/");
   const sameEntity = entity === lastEntity && /^#\/(player|teams)\/\w/.test(hash);
@@ -912,9 +912,6 @@ async function route() {
 let lastEntity = "";
 load("meta.json").then((m) => {
   document.getElementById("thru").textContent = `Thru ${day(m.through)}`;
-  const status = document.getElementById("status");
-  status.innerHTML = `<span>${int(m.games)} Games</span><span>${int(m.players)} Players</span><span id="sclips"></span><span>Next 00:00 PT</span><span><a href="#/api">API</a></span>`;
-  api("/clips/summary").then((c) => { document.getElementById("sclips").textContent = `${int(c.total)} Clips`; }).catch(() => {});
 }).catch(() => {});
 addEventListener("hashchange", route);
 route();
