@@ -1,0 +1,25 @@
+{
+  "candidate": "season rotation plus inferred starting five",
+  "locked_utc": "2026-11-29T23:54:38.278730+00:00",
+  "training_before": "2026-02-06",
+  "evaluation": "Before 5:00 remaining in regulation, both venue quotes matched, equal weight per game. First 200 newly matched games for fixed readout, no interim claim of superiority. Require upper paired seven-slate block bootstrap 95% bound below zero against Kalshi.",
+  "coefficients": {
+    "lead": 0.05948616149619338,
+    "home": 0.09209680233897709,
+    "avpm": 0.038064183442274704,
+    "injury_delta": 0.050728553107903425,
+    "impact": 0.05510968289848423,
+    "form": 0.049143369573839094,
+    "rest": 0.12289153602673113,
+    "lead_late": 0.03629717414010079,
+    "home_late": 0.05521480823807664,
+    "lead_big": 0.03959304572644375,
+    "missing_rotation": -0.06633118978780228,
+    "foul_risk": 0.025600605092271845,
+    "available_star": -0.014237143063149136,
+    "creation_gap": 0.06201773106378935,
+    "season_rotation": 0.06837959439298542,
+    "expected_starter_premium": 0.23132167353166133,
+    "starting_surprise": 0.2719066149689613
+  }
+}
