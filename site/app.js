@@ -891,7 +891,7 @@ async function gamesView(query = "") {
         <td class="l dim hide-sm">${esc(g.tv.join(", "))}</td></tr>`;
     }).join("");
     const title = day(d.date, { weekday: "short", month: "short", day: "numeric" });
-    app.innerHTML = `<section class="p"><h2>Games · ${title} ${info("Win %: AvPM of tonight's active players (by recent minutes), the score and the clock. Kalshi and Polymarket are each market's price for the same team.")}
+    app.innerHTML = `<section class="p"><h2>Games · ${title} ${info("Win % uses the rotation model when live inputs are available before the final five minutes of regulation; otherwise it uses AvPM, score and clock. Kalshi and Polymarket are each market's price for the same team.")}
       <span class="ctl">${nav(d.prev, "‹ Prev")}${d.date !== d.today ? nav(d.today, "Today") : ""}${nav(d.next, "Next ›")}</span></h2>
       <div class="scroll"><table class="t games"><thead><tr><th class="l"></th><th class="l">Away</th><th></th><th></th><th class="l">Home</th><th></th>
         <th class="l">Win %</th><th class="l hide-sm"></th><th>Kalshi</th><th>Poly</th><th class="hide-sm" title="Expected final margin, home team">Spread</th><th class="l hide-sm">TV</th></tr></thead>
@@ -962,7 +962,7 @@ async function gameView(id, tab = "overview") {
     const mkt = (k) => (o[k]?.price == null ? "–" : `<a href="${esc(o[k].url)}" target="_blank" rel="noopener">${fav(o[k].price, g)}</a>`);
     return `<section class="p scoreboard">${side(g.away)}<div class="mid"><div class="score">${score}</div><div class="${live ? "amb" : "dim"}">${g.status === 1 ? day(g.date, { weekday: "short", month: "short", day: "numeric" }) : statusText(g)}${g.arena ? ` · ${esc(g.arena)}` : ""}</div></div>${side(g.home, true)}
       <dl class="kv strip five">
-        <div><dt>WIN % ${info("AvPM of the active players, the score and the clock.")}</dt><dd>${fav(g.wp.now, g)}</dd></div>
+        <div><dt>WIN % ${info(g.wp.model === "rotation-turnover" ? "Live rotation forecast: projected minutes, availability, fouls, possession, score and clock." : "AvPM of the active players, the score and the clock.")}</dt><dd>${fav(g.wp.now, g)}</dd></div>
         <div><dt>KALSHI</dt><dd>${mkt("kalshi")}</dd></div><div><dt>POLYMARKET</dt><dd>${mkt("polymarket")}</dd></div>
         <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div>
       </dl></section>`;
@@ -988,7 +988,7 @@ async function gameView(id, tab = "overview") {
       ${rows.map(([l, now, pre, vol, url]) => `<tr><td class="l w">${l}</td><td class="big">${fav(now, g)}</td><td>${fav(pre, g)}</td><td>${l === "AvPM" ? "" : gap(now)}</td><td class="hide-sm dim">${vol == null ? "" : `$${int(vol)}`}</td><td class="l">${url ? `<a class="amb" href="${esc(url)}" target="_blank" rel="noopener">Market</a>` : ""}</td></tr>`).join("")}
       </tbody></table></div><dl class="kv"><div><dt>SPREAD</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div><div><dt>RATING EDGE</dt><dd>${g.home.team} ${sg(g.wp.diff)}</dd></div></dl></section>`;
   };
-  const chartPanel = () => `<section class="p"><h2>Win Probability ${info("The model's chance for each side through the game, with each market's price at that moment. Hover for the play.")}</h2><div class="legend picks" id="wplegend">${SOURCES.filter(([k]) => k === "model" || g.odds?.[k]).map(([k, l, c]) => `<button type="button" data-k="${k}" aria-pressed="${wpShown.has(k)}"><i style="background:${c}"></i>${l}</button>`).join("")}</div><div class="chart" id="wpchart"></div></section>`;
+  const chartPanel = () => `<section class="p"><h2>Win Probability ${info("Score-clock model history (not the current rotation forecast), with each market's price at that moment. Hover for the play.")}</h2><div class="legend picks" id="wplegend">${SOURCES.filter(([k]) => k === "model" || g.odds?.[k]).map(([k, l, c]) => `<button type="button" data-k="${k}" aria-pressed="${wpShown.has(k)}"><i style="background:${c}"></i>${l}</button>`).join("")}</div><div class="chart" id="wpchart"></div></section>`;
   const playsPanel = () => `<section class="p"><h2>Play-By-Play <span class="ctl">${tabs("pfilter", [["all", "All"], ["scoring", "Scoring"], ["swings", "Swings"]], filter)}</span></h2><div class="scroll"><table class="t plays"><thead><tr><th class="l">Clock</th><th class="l"></th><th class="l">Play</th><th>${g.away.team}-${g.home.team}</th><th>Win %</th></tr></thead><tbody id="plays">${playRows(filter)}</tbody></table></div></section>`;
 
   const tabList = () => (g.status === 1 ? GAME_TABS.filter(([k]) => ["overview", "players", "odds"].includes(k)) : GAME_TABS);

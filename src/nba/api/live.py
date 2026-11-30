@@ -18,6 +18,7 @@ from __future__ import annotations
 import bisect
 import contextlib
 import datetime as dt
+import json
 import logging
 import re
 import threading
@@ -27,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from nba.algorithms import rotation_live
 from nba.algorithms import winprob as wp
 from nba.data import markets
 from nba.data.client import BlockedError, NBAClient
@@ -80,6 +82,7 @@ class Live:
         now: Callable[[], float] = time.time,
     ):
         """``store``: the API's ``Store`` (team pages and the database)."""
+        self.rotation_path = Path(raw_dir).parent / "live-rotation.json" if raw_dir else None
         self.store = store
         self.client = client or NBAClient(
             Path(raw_dir), requests_per_second=10, timeout=10, retries=1
@@ -345,6 +348,13 @@ class Live:
             now_wp = wp.win_prob(margin, wp.seconds_left(period, clock), diff or 0.0)
         else:
             now_wp = 1.0 if margin > 0 else 0.0
+        rotation = (
+            self._rotation(box, None, date)
+            if status == LIVE and box and box["gameStatus"] >= src["gameStatus"]
+            else None
+        )
+        if rotation is not None:
+            now_wp = rotation
         odds = {}
         if poly is not None:
             odds["kalshi"] = kalshi.get(markets.kalshi_event(a, h, date))
@@ -364,10 +374,41 @@ class Live:
             "pregame": _r(wp.pregame(diff)) if diff is not None else None,
             "expected_margin": _r(wp.expected_margin(diff), 1) if diff is not None else None,
             "wp": _r(now_wp),
+            "wp_model": "rotation-turnover" if rotation is not None else "score-clock",
             "actives": actives,
             "odds": odds,
             "tv": national,
         }
+
+    def _rotation(self, box, actions, day):
+        if not self.rotation_path or not box or not box["gameId"].startswith("002"):
+            return None
+        period = box.get("period") or 0
+        left = wp.seconds_left(period, _clock(box.get("gameClock")))
+        if box["gameStatus"] != LIVE or not 1 <= period <= 4 or not 300 < left < 2880:
+            return None
+        try:
+            version = self.rotation_path.stat().st_mtime_ns
+            snapshot = self._cached(
+                ("rotation-inputs", version),
+                FINAL_TTL,
+                lambda: json.loads(self.rotation_path.read_text()),
+            )
+            inputs = rotation_live.matchup(snapshot, box, day)
+            if inputs is None:
+                return None
+            if actions is None:
+                raw = self._game(box["gameId"])
+                if not raw:
+                    return None
+                actions = raw[1]["game"]["actions"]
+            scores = box["homeTeam"]["score"], box["awayTeam"]["score"]
+            return rotation_live.forecast(inputs, actions, self.now(), scores, period, left)
+        except FileNotFoundError:
+            return None
+        except (OSError, Unavailable, KeyError, TypeError, ValueError, IndexError):
+            log.warning("rotation forecast unavailable for %s", box["gameId"], exc_info=True)
+            return None
 
     def _row_box(self, g: dict, status: int) -> dict | None:
         """The box score, for games where it's worth a request: on now, starting within
@@ -443,6 +484,9 @@ class Live:
         else:
             now_wp = wp.win_prob(margin, wp.seconds_left(period, clock), diff)
         date = (sched or {}).get("gameDateEst", box.get("gameEt", ""))[:10]
+        rotation = self._rotation(box, actions, date) if status == LIVE else None
+        if rotation is not None:
+            now_wp = rotation
         avpm = self._avpm()
         for key in ("homeTeam", "awayTeam"):  # the box score carries no records
             for k in ("wins", "losses"):
@@ -469,7 +513,11 @@ class Live:
                 "players": _players(box["awayTeam"], avpm),
                 "stats": _team_stats(box["awayTeam"]),
             },  # fmt: skip
-            "wp": {**self._wp_block(diff, series), "now": _r(now_wp)},
+            "wp": {
+                **self._wp_block(diff, series),
+                "now": _r(now_wp),
+                "model": "rotation-turnover" if rotation is not None else "score-clock",
+            },
             "plays": plays,
             "odds": self._odds(sched or box, date, status, actions),
         }

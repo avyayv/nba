@@ -370,3 +370,19 @@ uv run pytest
   - Checks the solver against a direct dense weighted-ridge solve.
   - Checks that cross-validated RAPM recovers known player effects in a simulated
     league.
+
+### Live win probability
+
+For regular-season games before the final five minutes of regulation, the live game list
+and detail page use the `rotation-turnover` model when the box score and play-by-play
+agree. Its inputs include recent rotations, inferred starters, availability, fouls,
+score, clock and possession. The nightly worker publishes `live-rotation.json` next to
+`nba.duckdb` after the ratings update and refreshes it on warm startup. A snapshot must
+predate the game by no more than seven days. Missing or inconsistent inputs, the final
+five minutes and overtime fall back to the existing score-clock model.
+
+The list's `wp_model` and the live detail's `wp.model` identify the current estimate;
+the play-by-play chart and swings still use score-clock probabilities. The coefficients
+come from research commit `6ea012c`; live inputs use published player ratings and box-score
+inactive flags rather than the replay's monthly ratings and historical injury reports.
+Replay results are not a measure of live performance.
