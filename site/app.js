@@ -284,6 +284,25 @@ const pctf = (v) => (v == null ? "–" : (v * 100).toFixed(1));
 
 const PLAYER_TABS = [["overview", "Overview"], ["projections", "Projections"], ["seasons", "Seasons"], ["log", "Game Log"], ["film", "Film"]];
 
+// Injury reports arrive as free text ("Right Knee; Contusion", "Right Groin tendinitis").
+const injuryText = (r) => (r || "Injury").split(/\s*[;/]\s*/).filter(Boolean)
+  .map((part) => part.replace(/\b([a-z])/g, (c) => c.toUpperCase())).join(" · ");
+const injuryTag = (ir) => {
+  if (!ir) return "";
+  const out = ir.status === "awaiting_return";
+  return `<p class="inj"><span class="tag ${out ? "out" : "back"}">${out ? "OUT" : `BACK · G${ir.appearances_since}`}</span> ${esc(injuryText(ir.last_reported_reason))}</p>`;
+};
+const injuryPanel = (ir) => {
+  if (!ir) return "";
+  const out = ir.status === "awaiting_return";
+  const tip = out
+    ? "He missed the team's latest game with an injury. Team ratings give him no minutes until he plays; his own rating is unchanged."
+    : "For his first 20 games back, the box prior gets a small adjustment fitted on past returns. On/off is untouched, and the adjustment ends after 20 games.";
+  return `<section class="p"><h2>Injury ${info(tip)}<span class="ctl dim">${out ? "Out" : `Game ${ir.appearances_since} Of 20 Back`}</span></h2>
+    <div class="help"><p class="w">${esc(injuryText(ir.last_reported_reason))}</p>${out ? `<p class="dim">No Adjustment Until He Plays.</p>` : ""}</div>
+    ${out ? "" : `<dl class="kv"><div><dt>BOX O ADJ</dt><dd class="${tone(ir.box_offense_adjustment)}">${sg(ir.box_offense_adjustment)}</dd></div><div><dt>BOX D ADJ</dt><dd class="${tone(ir.box_defense_adjustment)}">${sg(ir.box_defense_adjustment)}</dd></div></dl>`}</section>`;
+};
+
 async function playerView(id, tab = "overview", query = "") {
   const [p, players, meta] = await Promise.all([load(`players/${id}.json`), load("players.json"), load("meta.json")]);
   const pool = players.filter((x) => x.gp >= 5 && x.min >= 15).sort((a, b) => b.avpm - a.avpm);
@@ -294,7 +313,7 @@ async function playerView(id, tab = "overview", query = "") {
 
   const hero = `<section class="p hero">
     <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
-      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p></div></div>
+      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p>${injuryTag(n.injury_return)}</div></div>
     <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM</span></div>
     <dl class="kv strip">
       <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
@@ -316,9 +335,7 @@ async function playerView(id, tab = "overview", query = "") {
           <div><dt>BOX O</dt><dd class="${tone(n.box_o)}">${sg(n.box_o)}</dd></div><div><dt>BOX D</dt><dd class="${tone(n.box_d)}">${sg(n.box_d)}</dd></div>
           <div><dt>ON/OFF O</dt><dd class="${tone(n.onoff_o)}">${sg(n.onoff_o)}</dd></div><div><dt>ON/OFF D</dt><dd class="${tone(n.onoff_d)}">${sg(n.onoff_d)}</dd></div>
           <div><dt>POSS</dt><dd>${int(n.poss)}</dd></div><div><dt>LAST</dt><dd>${row.last ? day(row.last) : "–"}</dd></div></dl></section>
-        ${n.injury_return ? `<section class="p"><h2>Injury return</h2>
-          <p>${esc(n.injury_return.last_reported_reason || "Injury-coded absence")} <span class="dim">· last recorded box-score reason</span></p>
-          ${n.injury_return.status === "awaiting_return" ? `<p>No subsequent appearance recorded. No return adjustment applied.</p>` : `<p>${int(n.injury_return.appearances_since)} appearances since return · adjustment included in BOX O: ${sg(n.injury_return.box_offense_adjustment)}, BOX D: ${sg(n.injury_return.box_defense_adjustment)}.</p><p class="dim">Based on recent role and box rates, not a diagnosis-specific penalty. On/off weights are unchanged.</p>`}</section>` : ""}
+        ${injuryPanel(n.injury_return)}
         <section class="p"><h2>Weights ${info("More career possessions → more weight on on/off.")}</h2><div class="wt">
           ${weights("OFFENSE", n.o, n.box_o, n.onoff_o, n.wo)}${weights("DEFENSE", n.d, n.box_d, n.onoff_d, n.wd)}</div></section>
       </div>
@@ -794,18 +811,54 @@ async function methodView() {
   const rep = meta.report;
   const rows = Object.entries(rep.projection_rmse);
   const kept = { decay: "FADE", kalman: "KALMAN", linear: "MIX", gbdt: "BOOST" };
-  app.innerHTML = `<div class="grid">
-    <section class="p"><h2>Method</h2><div class="help">
-      <p><b>AvPM</b> Points Per 100 A Player Adds Vs. Average.</p>
-      <p><b>BOX</b> Projected Box Score → Points.</p>
-      <p><b>ON/OFF</b> RAPM, Older Games Fading (1-Year Half-Life).</p>
-      <p><b>BLEND</b> More Possessions → More On/Off Weight.</p>
-      <p><b>TEAMS</b> AvPM × Last-5-Game Minutes. 1 Pt ≈ 2.7 Wins.</p>
-      <p><b>WIN %</b> Score, Clock And Tonight's Active AvPM. Brier 0.145 On 2025-26.</p>
-      <p><b>DATA</b> NBA Play-By-Play Since 2003-04. Nightly, 00:00 PT.</p>
-      <p><b>REFIT</b> Yearly, Oct 1.</p>
-      <p class="dim">After DARKO.</p>
-    </div></section>
+  const darko = [
+    ["Each box stat projected on its own: per 100, per attempt, minutes per game", "16 rates: points, 2PA, 3PA, FTA, AST, TOV, OREB, DREB, STL, BLK, PF, PFD, 2P%, 3P%, FT%, minutes"],
+    ["Exponential decay by days since each game, a rate per stat", "Decay filter; half-life and prior weight tuned per stat"],
+    ["Modified Kalman filter that learns faster when uncertain and after a team change", "Kalman filter; uncertainty grows per idle day (the offseason) and jumps on a trade"],
+    ["Rates tuned with differential evolution on future games", "Same, on next-game error"],
+    ["Gradient-boosted trees combine the two filters", "Decay, Kalman, a linear mix or GBDT, whichever wins a held-out season"],
+    ["Box DPM from the projected box score", "Box AvPM: ridge of three-season RAPM on box rates"],
+    ["On/off from play-by-play", "RAPM with games fading on a one-year half-life"],
+    ["Blend by career possessions", "P/(P+10,000) offense, P/(P+6,000) defense"],
+  ];
+  const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
+  app.innerHTML = `${block("Method", `
+      <p><b>AvPM</b> (Avyay Plus-Minus) is the points per 100 possessions a player is expected to add over an average player in his <i>next</i> game, offense plus defense. It's a forecast, not a season summary: it moves every night as games come in.</p>
+      <p>It is a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method. The design is his; any errors in the rebuild are this site's.</p>`)}
+  <div class="grid two">
+    ${block("1 · Box Projections", `
+      <p>Every player's next-game box score, one stat at a time. Each stat runs through two filters over his games in date order.</p>
+      <p><b>FADE</b> An average where a game <i>t</i> days ago counts 0.5^(t / half-life), pulled toward the league mean by a prior worth κ games.</p>
+      <p><b>KALMAN</b> His true rate drifts like a random walk; each game is a noisy reading. Uncertainty grows with idle days and jumps on a trade, so the filter learns fastest when his role is most likely to have changed.</p>
+      <p><b>BLEND</b> Both are tuned by differential evolution on next-game error, then combined by whichever of fade, Kalman, a linear mix or a boosted tree predicts a held-out season best. Fitted half-lives land near DARKO's: minutes about a week, points about 3½ months, 3P% about two seasons.</p>`)}
+    ${block("2 · Ratings", `
+      <p><b>BOX</b> The projected box score turned into points with weights from a ridge regression of three-season RAPM on box rates, split into offense and defense.</p>
+      <p><b>ON/OFF</b> RAPM: ridge regression of points per 100 on the ten players on the floor, every stint since 2003-04, older games fading on a one-year half-life. α is cross-validated by game.</p>
+      <p><b>AVPM</b> A blend weighted by career possessions <i>P</i>: P/(P+10,000) on/off on offense, P/(P+6,000) on defense. A rookie is mostly box score; a veteran is mostly on/off.</p>`)}
+  </div>
+  <section class="p"><h2>DARKO, Mapped ${info("How each piece of DARKO's published method is reproduced here.")}</h2><div class="scroll"><table class="t">
+    <thead><tr><th class="l">DARKO</th><th class="l">AvPM</th></tr></thead>
+    <tbody>${darko.map(([a, b]) => `<tr><td class="l wrap">${a}</td><td class="l wrap w">${b}</td></tr>`).join("")}</tbody></table></div>
+    <div class="help"><p class="dim">Not reproduced: rookie priors from age, draft slot and height; aging curves; rest, travel, opponent and seasonality adjustments. Newcomers start from the average debut line.</p></div></section>
+  ${block("3 · Injuries &amp; Availability", `
+      <p>Injury data is the NBA's own box-score code for every listed player who didn't play: injury, rest, G League, personal, or coach's decision. Nothing is scraped from news, and a gap in games alone is never read as an injury.</p>
+      <p><b>RATINGS</b> Missed games don't move a player's AvPM; there's no game to learn from. The filters only see games he played, and the Kalman filter's uncertainty grows while he sits, so his first games back count for more.</p>
+      <p><b>RETURNS</b> For the first 20 games after an injury-coded absence with the same team, the box half of his rating gets a small adjustment, fitted on returns before 2025-26 from his prior, recent minutes and box rates, form, experience and time off. It's usually a few tenths of a point, it is not diagnosis-specific, on/off is never touched, and a player still out gets no adjustment. The player page shows the report and the adjustment.</p>
+      <p><b>TEAM MINUTES</b> A player's minutes are his average over his last 5 games <i>available</i>: injury, rest and G League games are skipped, so a starter back from injury returns at his usual minutes, while a coach's-decision DNP counts as zero. Anyone who missed the team's latest game counts as out until he plays again.</p>
+      <p><b>GAME NIGHT</b> Game pages use the official inactive list instead: tonight's inactive players get no minutes, and the rest are refitted to 240. The live rotation model also scores the gap between the team at full strength and the team that's dressed.</p>
+      <p class="dim">Report text is grouped by body region and condition (adapted from the IOC 2020 injury surveillance framework) for research on return timing; those return forecasts are not yet used in any rating.</p>`)}
+  <div class="grid two">
+    ${block("4 · Teams &amp; Games", `
+      <p><b>TEAMS</b> Player AvPM × minutes, fitted to 240 a game (each player gives or takes in proportion to m × (48 − m), so stars move less than the bench), centred on the average team. 1 point ≈ 2.7 wins over a season.</p>
+      <p><b>WIN %</b> Φ((margin + drift·r) / (20.3·√r)), r the share of 48 minutes left, drift = 3.78 + 2.02 × rating edge with tonight's actives. Fitted 2015-16 to 2024-25; Brier 0.145 on 2025-26.</p>
+      <p><b>LIVE</b> Before the last five minutes of regulation, eligible games switch to a rotation model: projected minutes, availability, fouls, possession, score and clock.</p>
+      <p><b>MARKETS</b> Kalshi and Polymarket prices are shown alongside for comparison, never as inputs.</p>`)}
+    ${block("5 · Data &amp; Schedule", `
+      <p><b>DATA</b> NBA play-by-play and box scores, regular season since 2003-04: the live feed from 2020-21, stats.nba.com before. Garbage time (Cleaning the Glass's definition) is dropped from RAPM.</p>
+      <p><b>NIGHTLY</b> New games are pulled and everyone is re-scored at 00:00 PT.</p>
+      <p><b>REFIT</b> Yearly, on October 1. Past ratings don't change within a season; a refit can shift the whole history once.</p>`)}
+  </div>
+  <div class="grid two">
     <section class="p"><h2>Box AvPM Fit</h2><table class="t"><tbody>
       <tr><td class="l">Offense R²</td><td class="big">${fx(rep.box_avpm["box_o weighted R^2"], 2)}</td></tr>
       <tr><td class="l">Defense R²</td><td class="big">${fx(rep.box_avpm["box_d weighted R^2"], 2)}</td></tr>
@@ -814,11 +867,11 @@ async function methodView() {
       <tr><td class="l">Model Fitted</td><td>${meta.model_fitted ? day(meta.model_fitted, { month: "short", day: "numeric", year: "numeric" }) : "–"}</td></tr>
       <tr><td class="l">Next Refit</td><td>OCT 1</td></tr>
     </tbody></table></section>
-  </div>
-  <section class="p"><h2>Next-Game Error ${info("RMSE on a held-out season. Lower is better.")}</h2><div class="scroll"><table class="t">
-    <thead><tr><th class="l">Stat</th><th>Career Avg</th><th>Fade</th><th>Kalman</th><th>Final</th><th>Gain</th><th class="l">Kept</th></tr></thead>
-    <tbody>${rows.map(([k, r]) => { const best = r[r.chosen], gain = (1 - best / r["career average"]) * 100; return `<tr><td class="l w">${SHORT[k] || k}</td><td class="dim">${r["career average"].toFixed(4)}</td><td>${r.decay.toFixed(4)}</td><td>${r.kalman.toFixed(4)}</td><td class="big">${best.toFixed(4)}</td><td class="${tone(gain)}">${sg(gain, 1)}%</td><td class="l">${kept[r.chosen] || r.chosen}</td></tr>`; }).join("")}</tbody>
-  </table></div></section>`;
+    <section class="p"><h2>Next-Game Error ${info("RMSE on a held-out season. Lower is better.")}</h2><div class="scroll"><table class="t">
+      <thead><tr><th class="l">Stat</th><th>Career Avg</th><th>Fade</th><th>Kalman</th><th>Final</th><th>Gain</th><th class="l">Kept</th></tr></thead>
+      <tbody>${rows.map(([k, r]) => { const best = r[r.chosen], gain = (1 - best / r["career average"]) * 100; return `<tr><td class="l w">${SHORT[k] || k}</td><td class="dim">${r["career average"].toFixed(4)}</td><td>${r.decay.toFixed(4)}</td><td>${r.kalman.toFixed(4)}</td><td class="big">${best.toFixed(4)}</td><td class="${tone(gain)}">${sg(gain, 1)}%</td><td class="l">${kept[r.chosen] || r.chosen}</td></tr>`; }).join("")}</tbody>
+    </table></div></section>
+  </div>`;
   resizers = [];
 }
 
