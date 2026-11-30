@@ -1,0 +1,332 @@
+region,pathology,missed_player_games,players
+ankle,ligament/capsule,4307,464
+knee,ligament/capsule,2769,140
+thigh,muscle/strain,1868,164
+knee,symptom only,1755,288
+knee,management only,1584,124
+not specified,illness,1548,464
+knee,procedure only,1466,60
+lower leg,muscle/strain,1459,123
+back/spine,symptom only,1087,256
+hip/groin,muscle/strain,1045,162
+lower leg,tendon disorder,981,42
+foot/toes,ligament/capsule,787,113
+hand/fingers,fracture,779,67
+foot/toes,symptom only,740,177
+foot/toes,procedure only,715,32
+hip/groin,symptom only,704,193
+ankle,symptom only,639,170
+knee,meniscus/cartilage/labrum,619,26
+knee,tendon disorder,568,70
+ankle,procedure only,566,21
+hand/fingers,ligament/capsule,541,90
+wrist,ligament/capsule,524,66
+lower leg,symptom only,518,151
+thigh,symptom only,477,142
+foot/toes,fracture,468,23
+foot/toes,management only,395,45
+knee,bone bruise,392,39
+lower leg,fracture,340,12
+lower leg,management only,332,40
+knee,soft-tissue contusion,316,110
+thigh,soft-tissue contusion,308,93
+hip/groin,soft-tissue contusion,305,101
+foot/toes,bone stress,304,12
+head/face,brain/concussion,297,76
+chest/trunk,muscle/strain,292,36
+hand/fingers,procedure only,284,20
+shoulder,procedure only,281,18
+shoulder,ligament/capsule,274,45
+elbow,ligament/capsule,263,22
+lower leg,bone stress,262,10
+ankle,management only,259,49
+shoulder,symptom only,239,80
+lower leg,soft-tissue contusion,227,75
+foot/toes,fascia,214,25
+wrist,fracture,209,15
+ankle,bone stress,199,5
+wrist,procedure only,190,9
+back/spine,management only,189,36
+foot/toes,soft-tissue contusion,187,41
+back/spine,muscle/strain,186,39
+shoulder,joint instability,185,12
+back/spine,bone stress,181,7
+shoulder,management only,172,12
+not specified,fracture,160,9
+back/spine,disc,150,9
+hip/groin,management only,150,26
+thigh,management only,146,42
+back/spine,soft-tissue contusion,121,42
+shoulder,muscle/strain,119,30
+not specified,ligament/capsule,116,24
+foot/toes,muscle/strain,112,22
+head/face,fracture,106,21
+back/spine,procedure only,105,2
+not specified,unspecified/other,100,61
+foot/toes,joint instability,100,2
+shoulder,meniscus/cartilage/labrum,94,7
+shoulder,soft-tissue contusion,91,36
+chest/trunk,fracture,90,8
+thigh,tendon disorder,86,15
+shoulder,vascular/medical,83,2
+neck,symptom only,80,30
+knee,fracture,79,4
+hand/fingers,tendon disorder,75,5
+back/spine,nerve,75,3
+not specified,nerve,74,4
+knee,other named condition,73,22
+hip/groin,unspecified/other,72,16
+hip/groin,fracture,69,1
+knee,bone stress,69,1
+hip/groin,ligament/capsule,66,12
+wrist,symptom only,66,33
+not specified,procedure only,62,6
+hand/fingers,symptom only,60,31
+not specified,soft-tissue contusion,60,22
+foot/toes,tendon disorder,59,7
+not specified,management only,56,10
+ankle,fracture,54,7
+shoulder,tendon disorder,54,7
+neck,procedure only,53,2
+not specified,symptom only,51,16
+knee,unspecified/other,50,35
+foot/toes,bone bruise,50,9
+back/spine,ligament/capsule,49,11
+foot/toes,bursa/synovium,49,6
+neck,muscle/strain,48,16
+hip/groin,procedure only,47,3
+knee,muscle/strain,46,12
+chest/trunk,symptom only,46,12
+chest/trunk,soft-tissue contusion,45,20
+head/face + hand/fingers,tendon disorder,45,1
+ankle,tendon disorder,44,3
+lower leg + ankle,fracture,42,1
+hand/fingers,soft-tissue contusion,41,17
+wrist,management only,40,3
+chest/trunk,eye/dental/organ,38,2
+elbow,symptom only,38,20
+thigh,unspecified/other,38,13
+elbow,tendon disorder,34,3
+not specified,muscle/strain,34,8
+head/face,eye/dental/organ,32,6
+neck + back/spine,disc,32,2
+hip/groin,other named condition,32,2
+foot/toes,muscle/strain + fascia,32,3
+neck + hip/groin,other named condition,30,2
+foot/toes,unspecified/other,30,20
+elbow,procedure only,29,2
+shoulder,unspecified/other,29,10
+chest/trunk,procedure only,28,1
+head/face,skin/wound,27,12
+head/face,management only,26,1
+hand/fingers,unspecified/other,25,14
+head/face,soft-tissue contusion,25,15
+ankle,muscle/strain,25,8
+knee,bone bruise + ligament/capsule,24,3
+thigh + knee,ligament/capsule + soft-tissue contusion,23,1
+head/face,illness,23,11
+knee,bursa/synovium,23,2
+knee,ligament/capsule + soft-tissue contusion,23,4
+hand/fingers,management only,22,6
+head/face,unspecified/other,22,7
+lower leg,procedure only,22,1
+ankle,bone bruise,21,4
+hand/fingers,skin/wound,21,8
+chest/trunk + hip/groin,procedure only,21,1
+back/spine + hip/groin,muscle/strain,20,1
+foot/toes,ligament/capsule + fascia,20,2
+chest/trunk,ligament/capsule,20,3
+back/spine + hip/groin,management only,20,1
+not specified,tendon disorder,20,3
+hip/groin,bursa/synovium,19,4
+wrist,tendon disorder,19,3
+hand/fingers,fracture + ligament/capsule,18,2
+forearm,soft-tissue contusion,18,6
+wrist,soft-tissue contusion,17,10
+ankle,soft-tissue contusion,17,5
+ankle,unspecified/other,17,9
+hand/fingers,muscle/strain,17,6
+hip/groin,bone stress,16,2
+elbow,soft-tissue contusion,16,10
+knee,joint instability,16,2
+lower leg,illness,16,5
+thigh + knee,symptom only,15,3
+elbow,ligament/capsule + other named condition,15,1
+knee,bone bruise + other named condition,15,1
+lower leg,unspecified/other,15,9
+back/spine,bone bruise,15,3
+hand/fingers + foot/toes,ligament/capsule + muscle/strain,15,1
+head/face,procedure only,15,4
+chest/trunk,management only,15,4
+chest/trunk,meniscus/cartilage/labrum,14,1
+forearm,fracture,14,1
+foot/toes,soft-tissue contusion + fascia,14,2
+back/spine + thigh,soft-tissue contusion,13,1
+ankle + foot/toes,ligament/capsule,13,4
+elbow,management only,13,6
+foot/toes,other named condition,12,4
+hand/fingers,bone bruise,12,2
+neck,ligament/capsule,12,7
+back/spine + knee,symptom only,12,2
+lower leg,vascular/medical,11,1
+not specified,bone bruise,11,4
+elbow,skin/wound,11,2
+ankle,ligament/capsule + soft-tissue contusion,11,1
+hip/groin,tendon disorder,11,4
+chest/trunk,other named condition,11,1
+knee + foot/toes,bone bruise,11,2
+chest/trunk,tendon disorder,11,1
+foot/toes,ligament/capsule + other named condition,11,1
+ankle + foot/toes,symptom only,11,3
+head/face,symptom only,11,5
+chest/trunk + ankle,ligament/capsule + muscle/strain,10,1
+elbow,bursa/synovium,10,5
+hand/fingers + back/spine,ligament/capsule,10,1
+shoulder,bursa/synovium,10,5
+elbow + knee,ligament/capsule,10,1
+elbow + ankle,procedure only,10,1
+back/spine,unspecified/other,9,7
+hand/fingers,joint instability,9,5
+elbow,muscle/strain,9,4
+back/spine,fracture,9,1
+elbow,other named condition,9,1
+knee + lower leg,fracture,8,1
+head/face,skin/wound + eye/dental/organ,8,5
+head/face + lower leg,fracture,8,1
+ankle,illness + ligament/capsule,8,3
+wrist,unspecified/other,8,5
+shoulder,fracture,8,1
+lower leg + ankle,tendon disorder,7,1
+hip/groin,joint instability + muscle/strain,7,1
+not specified,joint instability,7,1
+thigh + lower leg,muscle/strain,7,1
+hip/groin,muscle/strain + soft-tissue contusion,7,1
+shoulder,bone bruise,7,1
+hip/groin,bone bruise,6,1
+elbow,illness,6,2
+knee + ankle,ligament/capsule,6,3
+neck + back/spine,symptom only,6,3
+elbow,unspecified/other,6,4
+thigh + knee,tendon disorder,6,1
+foot/toes,illness,6,1
+lower leg + ankle,symptom only,6,1
+hip/groin + thigh,muscle/strain,6,2
+neck + back/spine,ligament/capsule,5,1
+wrist + ankle,symptom only,5,1
+ankle,joint instability,5,1
+head/face,other named condition,5,1
+knee + lower leg,symptom only,5,2
+forearm,muscle/strain,5,3
+lower leg + ankle,ligament/capsule,5,2
+wrist,muscle/strain,5,4
+lower leg,ligament/capsule,5,5
+knee,illness,5,4
+knee + lower leg,soft-tissue contusion,4,1
+back/spine + hip/groin,soft-tissue contusion,4,3
+elbow,soft-tissue contusion + skin/wound,4,1
+chest/trunk,unspecified/other,4,3
+elbow + ankle,ligament/capsule,4,1
+lower leg,nerve,4,1
+foot/toes,skin/wound,4,2
+head/face,brain/concussion + fracture,4,1
+lower leg + ankle,ligament/capsule + soft-tissue contusion,4,1
+knee,ligament/capsule + other named condition,4,1
+ankle,bursa/synovium,4,2
+lower leg,skin/wound,3,1
+upper arm,muscle/strain,3,2
+neck,nerve,3,2
+wrist + hand/fingers,fracture,3,1
+knee,bone bruise + muscle/strain,3,1
+elbow,bone bruise,3,1
+knee + lower leg,muscle/strain,3,1
+hip/groin + thigh,soft-tissue contusion,3,1
+thigh,ligament/capsule,3,3
+knee + ankle,bone bruise + ligament/capsule,3,1
+head/face,fracture + eye/dental/organ,3,1
+head/face + shoulder,brain/concussion + ligament/capsule,3,1
+hip/groin + ankle,muscle/strain,3,2
+hand/fingers,ligament/capsule + soft-tissue contusion,3,1
+thigh + knee,soft-tissue contusion,2,2
+neck,soft-tissue contusion,2,2
+wrist,bone bruise,2,1
+shoulder + elbow,ligament/capsule,2,1
+not specified,other named condition,2,1
+head/face + wrist,fracture + eye/dental/organ,2,1
+foot/toes,fracture + ligament/capsule,2,1
+back/spine + foot/toes,ligament/capsule,2,1
+head/face + hand/fingers,skin/wound,2,1
+chest/trunk + hip/groin,management only,2,1
+head/face + neck,skin/wound,2,1
+head/face + wrist,brain/concussion + fracture + skin/wound,2,1
+hip/groin,illness,2,2
+elbow + ankle,soft-tissue contusion,2,1
+elbow + foot/toes,soft-tissue contusion,2,1
+chest/trunk,illness,2,2
+back/spine + lower leg,symptom only,2,2
+hip/groin + lower leg,tendon disorder,2,1
+back/spine + knee,management only,2,1
+back/spine + foot/toes,ligament/capsule + muscle/strain,2,1
+back/spine + hip/groin,symptom only,2,2
+knee,illness + soft-tissue contusion,2,2
+back/spine,illness,2,2
+lower leg + ankle,soft-tissue contusion,2,1
+lower leg,nerve + soft-tissue contusion,2,1
+foot/toes,nerve,2,1
+head/face + foot/toes,fracture + joint instability,2,1
+knee + ankle,symptom only,2,2
+back/spine,illness + disc,2,1
+knee + ankle,management only,2,2
+back/spine + ankle,symptom only,2,2
+elbow + forearm,muscle/strain,1,1
+chest/trunk + hip/groin,unspecified/other,1,1
+chest/trunk + hip/groin,muscle/strain,1,1
+thigh + foot/toes,ligament/capsule,1,1
+thigh + knee,ligament/capsule + muscle/strain + soft-tissue contusion,1,1
+elbow + hand/fingers,ligament/capsule + bursa/synovium,1,1
+elbow + knee,management only,1,1
+thigh + ankle,ligament/capsule,1,1
+lower leg + ankle,unspecified/other,1,1
+chest/trunk + foot/toes,soft-tissue contusion,1,1
+chest/trunk + ankle,muscle/strain,1,1
+chest/trunk + ankle,management only,1,1
+thigh + lower leg,soft-tissue contusion,1,1
+foot/toes,fracture + tendon disorder,1,1
+upper arm,soft-tissue contusion,1,1
+ankle + foot/toes,unspecified/other,1,1
+wrist + ankle,ligament/capsule,1,1
+ankle,ligament/capsule + muscle/strain,1,1
+ankle,illness,1,1
+chest/trunk,illness + fracture,1,1
+hand/fingers + ankle,ligament/capsule,1,1
+foot/toes,illness + fascia,1,1
+foot/toes,illness + ligament/capsule,1,1
+lower leg,muscle/strain + soft-tissue contusion,1,1
+lower leg,bursa/synovium,1,1
+knee + lower leg,management only,1,1
+neck + ankle,muscle/strain,1,1
+knee + foot/toes,symptom only,1,1
+neck + back/spine,muscle/strain + soft-tissue contusion,1,1
+knee,ligament/capsule + muscle/strain,1,1
+not specified,bone stress,1,1
+knee,illness + bone bruise,1,1
+hip/groin + thigh,symptom only,1,1
+not specified,illness + soft-tissue contusion,1,1
+hip/groin + knee,symptom only,1,1
+hip/groin + knee,soft-tissue contusion,1,1
+not specified,meniscus/cartilage/labrum,1,1
+hip/groin + foot/toes,soft-tissue contusion,1,1
+hip/groin + ankle,symptom only,1,1
+hip/groin + ankle,ligament/capsule,1,1
+hip/groin,illness + soft-tissue contusion,1,1
+head/face + wrist,fracture + skin/wound,1,1
+not specified,vascular/medical,1,1
+head/face + back/spine,unspecified/other,1,1
+head/face + ankle,ligament/capsule + skin/wound,1,1
+head/face + ankle,fracture + ligament/capsule,1,1
+head/face,illness + eye/dental/organ,1,1
+hand/fingers + lower leg,ligament/capsule + tendon disorder,1,1
+hand/fingers + foot/toes,fracture,1,1
+neck,management only,1,1
+forearm,symptom only,1,1
+foot/toes,illness + soft-tissue contusion,1,1
+wrist + hip/groin,symptom only,1,1

@@ -22,6 +22,7 @@ from nba.algorithms.avpm import BoxModel, blend_avpm, fading_weights
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
 from nba.algorithms.rapm import fit_rapm
+from nba.algorithms.return_calibration import apply_return_calibration
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
 from nba.data import store
@@ -32,7 +33,7 @@ RECOMPUTE_RECENT_DATES = 3  # late games may have been missing when these were c
 
 
 def compute_history(
-    history, spec: dict, blenders: dict, as_of: pd.Timestamp, db=None
+    history, spec: dict, blenders: dict, as_of: pd.Timestamp, db=None, injury_boxes=None
 ) -> pd.DataFrame:
     """One row per (player, game) plus one per player for ``as_of`` (``game_id`` empty)."""
     box = history.box[pd.to_datetime(history.box["game_date"]) <= as_of].reset_index(drop=True)
@@ -89,6 +90,8 @@ def compute_history(
     for side, col in (("poss_off", "game_off_poss"), ("poss_def", "game_def_poss")):
         played = pd.to_numeric(cells[col]).fillna(0)
         cells[side] = played.groupby(cells["player_id"]).cumsum() - played
+
+    apply_return_calibration(cells, box, spec["box"], injury_boxes)
 
     onoff = _onoff_snapshots(history, spec, as_of, db)
     cells = pd.merge_asof(

@@ -173,6 +173,25 @@ def build_site(
     tmp.rename(out_dir)
 
 
+def _return_context(series):
+    now = series[series["is_today"]]
+    if now.empty or "return_stage" not in now:
+        return {}
+    r = now.iloc[-1]
+    stage = int(r["return_stage"])
+    if stage == -1:
+        return {}
+    return {
+        "injury_return": {
+            "status": "awaiting_return" if stage == -2 else "returned",
+            "appearances_since": None if stage == -2 else stage,
+            "last_reported_reason": r["injury_note"] or None,
+            "box_offense_adjustment": _r(r["return_box_o"], 3),
+            "box_defense_adjustment": _r(r["return_box_d"], 3),
+        }
+    }
+
+
 def _player_page(
     pid,
     row,
@@ -193,6 +212,7 @@ def _player_page(
             "avpm": _r(row["avpm"]),
             "o": _r(row["o_avpm"]),
             "d": _r(row["d_avpm"]),
+            **_return_context(series),
             "box_o": _r(row["box_o"]),
             "box_d": _r(row["box_d"]),
             "onoff_o": _r(row["onoff_o"]),
