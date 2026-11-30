@@ -492,5 +492,48 @@
       0.0013020425839010143,
       0.0077299822579680565
     ]
+  },
+  "rotation-turnover": {
+    "selected": "rotation_form_interaction",
+    "training": {
+      "possession": 0.16074973034647036,
+      "rotation_change": 0.1605947769447558,
+      "rotation_form_interaction": 0.16023300656645417,
+      "phase_control": 0.16103191114338303,
+      "phase_and_churn": 0.16093031671899183
+    },
+    "coefficients": {
+      "corrected_lead": 0.06098410663671545,
+      "home": 0.06881599847248011,
+      "avpm": 0.01660735864849717,
+      "injury_delta": 0.04852057369353606,
+      "impact": 0.06685420298583916,
+      "form": -0.021667412995465613,
+      "rest": 0.1202132153078363,
+      "lead_late": 0.034057335045954755,
+      "home_late": 0.05559736726802388,
+      "lead_big": 0.038365698666435064,
+      "missing_rotation": -0.060593044991940785,
+      "foul_risk": 0.02809392209356892,
+      "available_star": -0.007662303046235666,
+      "creation_gap": 0.05614180563926542,
+      "season_rotation": 0.09995012894655561,
+      "expected_starter_premium": 0.25482770937985066,
+      "starting_surprise": 0.2954900460038182,
+      "shift": 0.05551797724956631,
+      "form_churn": 0.3398598614039271
+    },
+    "training_before": "2026-02-06",
+    "games": 740,
+    "ticks": 17919,
+    "brier": {
+      "candidate": 0.13864536874760083,
+      "kalshi": 0.13539252639990584,
+      "polymarket": 0.13698884500759825
+    },
+    "paired_ci": [
+      -0.0004073957671641846,
+      0.006808262258769959
+    ]
   }
 }

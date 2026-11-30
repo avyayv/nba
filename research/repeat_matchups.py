@@ -33,23 +33,15 @@ def matchups(games):
     return pd.DataFrame(rows, columns=["id", "matchup", "quick_rematch"])
 
 
-def run(data):
-    with duckdb.connect(str(data / "nba.duckdb"), read_only=True) as db:
-        games = db.sql(
-            "select game_id id, game_date date, season, home, away, home_pts-away_pts margin "
-            "from games where game_id like '002%' order by game_date,game_id"
-        ).df()
+def possession_panel(data):
     x = panel()
     size = len(x)
     for filename in ["possession-value.parquet", "inferred-five-features.parquet"]:
         x = x.merge(pd.read_parquet(live.OUT / filename), on=["id", "epoch"], validate="one_to_one")
-    for frame in [standings(data), matchups(games)]:
-        x = x.merge(frame, on="id", validate="many_to_one")
+    x = x.merge(standings(data), on="id", validate="many_to_one")
     assert len(x) == size
     x["season_rotation"] = x.progress * (x.avpm + x.injury_delta)
     x["corrected_lead"] = x.lead + x.ball_points + x.awarded_points
-    for k in ["matchup", "quick_rematch"]:
-        x[k] *= x.home
     cols = ["corrected_lead" if k == "lead" else k for k in live.SPECS["rotation"]] + [
         EXTRA[2],
         EXTRA[3],
@@ -57,6 +49,19 @@ def run(data):
         "expected_starter_premium",
         "starting_surprise",
     ]
+    return x, cols
+
+
+def run(data):
+    with duckdb.connect(str(data / "nba.duckdb"), read_only=True) as db:
+        games = db.sql(
+            "select game_id id, game_date date, season, home, away, home_pts-away_pts margin "
+            "from games where game_id like '002%' order by game_date,game_id"
+        ).df()
+    x, cols = possession_panel(data)
+    x = x.merge(matchups(games), on="id", validate="many_to_one", how="left")
+    for k in ["matchup", "quick_rematch"]:
+        x[k] *= x.home
     evaluate(
         x,
         {

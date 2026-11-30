@@ -9,6 +9,7 @@
 | Plus season phase × available rotation strength | .140187 |
 | Plus expected starting five and Q1 evidence, **locked** | .140032 |
 | Subsequent challenger: outstanding free throws and possession | .139928 |
+| Subsequent challenger: rotation turnover and form | .138645 |
 | Kalshi | .135393 |
 | Polymarket | .136989 |
 
@@ -31,3 +32,5 @@ From the research worktree, use `.venv/bin/python` and `DATA` pointing at the re
 3. For unseen historical games, `unseen_slate.py "$DATA" YYYY-MM-DD` uses a DB ending strictly before that day and matching monthly AvPM snapshots; it never writes prospective forecasts. For a live slate, run `freeze_slate.py "$DATA" DATE GAME_IDS... --dest DIR` **before** tip, then `shadow_forecast.py DIR` and `score_shadow.py DIR --wait`. `DIR` ends in the NBA game date. `lineup_receipts.py DATE GAME_IDS...` captures independent lineup evidence for future challengers.
 
 **Repeat-opponent check:** On the earlier validation games, possession-aware Brier was .160750. Adding the opponents’ shrunk season head-to-head margin residual worsened it to .161085; using only a rematch within seven days gave .160907. Neither advanced. Reproduce with `research/repeat_matchups.py "$DATA"` after step 2.
+
+**Rotation turnover:** `research/rotation_turnover.py "$DATA"` compares projected minutes to a 5%-per-game moving average of actual minute shares through the previous slate, measuring both the change in player value and the fraction of minutes reassigned. Earlier folds selected the value change plus a turnover × team-form interaction (.160233 vs .160750 for possession alone); a season-phase control did not replace it. The fitted interaction was positive: do not interpret this as a blanket discount on team form. On the same development snapshots, candidate minus Kalshi was +.003253 (paired game bootstrap 95% interval −.000407 to +.006808). No live candidate or production changes.
