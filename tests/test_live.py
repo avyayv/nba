@@ -138,3 +138,48 @@ def test_expired_data_is_served_at_once_and_refreshed_behind_the_scenes(store): 
     assert feed._cached("k", 10, fetch) == "first"  # no waiting on the refetch
     feed._background.shutdown(wait=True)
     assert feed._cached("k", 10, fetch) == "second"
+
+
+def test_live_model_selection_and_fallback(store, tmp_path):  # noqa: F811
+    import json
+    from datetime import date
+
+    def predict(star="ACTIVE", through="2026-11-26", period=2, clock="PT06M00.00S", lag=0):
+        client = FakeNBA(star=star)
+        box, pbp = client.raw
+        box["game"].update(period=period, gameClock=clock)
+        for action in pbp["game"]["actions"]:
+            action.update(edited=action["timeActual"], teamId=1)
+        pbp["game"]["actions"][-1]["scoreAway"] = str(26 - lag)
+
+        def player(avpm):
+            return dict(share=2.5, start=1, projected=True, avpm=avpm, profile=[0.4, 0.1, 0.02, 30])
+
+        common = dict(
+            form=0, shift=0, impact=0, churn=0, last=date.fromisoformat(through).toordinal(), gp=15
+        )
+        teams = {
+            "DEN": dict(common, players={1: player(5), 2: player(0)}, rating=12.5),
+            "OKC": dict(common, players={10: player(0), 11: player(0)}, rating=0),
+        }
+        (tmp_path / "live-rotation.json").write_text(
+            json.dumps(dict(through=through, teams=teams, ft={}, intercept=2))
+        )
+        feed = L.Live(
+            store, tmp_path / "nba", client=client, odds=False, now=lambda: TIP_EPOCH + 3601
+        )
+        row = feed.games("2026-11-27")["games"][0]
+        detail = feed.game(GAME)["wp"]
+        assert (row["wp"], row["wp_model"]) == (detail["now"], detail["model"])
+        return detail
+
+    healthy = predict()
+    assert healthy["model"] == "rotation-turnover"
+    assert predict(star="INACTIVE")["now"] < healthy["now"]
+    for case in [
+        dict(through="2026-11-27"),
+        dict(period=4, clock="PT05M00.00S"),
+        dict(period=5),
+        dict(lag=2),
+    ]:
+        assert predict(**case)["model"] == "score-clock"

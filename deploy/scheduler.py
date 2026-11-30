@@ -20,6 +20,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nba.pipeline.darko import fitted_on
+from nba.pipeline.live_rotation import publish
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RUN_AT = dt.time(0, 0)
@@ -60,12 +61,20 @@ def darko(*args: str) -> bool:
     return subprocess.run(cmd, check=False).returncode == 0
 
 
+def rotation_snapshot():
+    try:
+        publish(DATA)
+    except Exception:
+        log.exception("could not refresh live rotation inputs; keeping previous snapshot")
+
+
 def nightly(today: dt.date) -> None:
     for attempt in range(1, RETRIES + 1):
         if needs_refit(today) and not darko("fit"):
             log.warning("refit failed; publishing with the previous model if there is one")
         has_model = fitted_on(DATA / "models") is not None
         if has_model and darko("publish", "--site-dir", str(SITE), "--top", "10"):
+            rotation_snapshot()
             log.info("published for %s", today)
             return
         if attempt < RETRIES:
@@ -83,6 +92,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout)
     if not (SITE / "index.html").exists() or not (DATA / "nba.duckdb").exists():
         nightly(dt.datetime.now(PACIFIC).date())
+    else:
+        rotation_snapshot()
     while True:
         when = next_run(dt.datetime.now(PACIFIC))
         log.info("next run at %s", when.isoformat())
