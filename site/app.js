@@ -855,7 +855,7 @@ async function methodView() {
     ["Rates tuned with differential evolution on future games", "Same, on next-game error"],
     ["Gradient-boosted trees combine the two filters", "Decay, Kalman, a linear mix or GBDT, whichever wins a held-out season"],
     ["Box DPM from the projected box score", "Box AvPM: ridge of three-season RAPM on box rates"],
-    ["On/off from play-by-play", "RAPM with games fading on a one-year half-life"],
+    ["On/off from play-by-play", "RAPM with a rating per season, tied to the player's other seasons"],
     ["Blend by career possessions", "P/(P+10,000) offense, P/(P+6,000) defense"],
   ];
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
@@ -870,7 +870,7 @@ async function methodView() {
       <p><b>BLEND</b> Both are tuned by differential evolution on next-game error, then combined by whichever of fade, Kalman, a linear mix or a boosted tree predicts a held-out season best. Fitted half-lives land near DARKO's: minutes about a week, points about 3½ months, 3P% about two seasons.</p>`)}
     ${block("2 · Ratings", `
       <p><b>BOX</b> The projected box score turned into points with weights from a ridge regression of three-season RAPM on box rates, split into offense and defense.</p>
-      <p><b>ON/OFF</b> RAPM: ridge regression of points per 100 on the ten players on the floor, every stint since 2003-04, older games fading on a one-year half-life. α is cross-validated by game.</p>
+      <p><b>ON/OFF</b> RAPM: regression of points per 100 on the ten players on the floor, with a rating for each player in each of the last seven seasons. The prior keeps a season close to the one before it and anchors it to the player's career level, so the rating follows real change without chasing a noisy month. A player who hasn't played yet this season is projected from his last few.</p>
       <p><b>AVPM</b> A blend weighted by career possessions <i>P</i>: P/(P+10,000) on/off on offense, P/(P+6,000) on defense. A rookie is mostly box score; a veteran is mostly on/off.</p>`)}
   </div>
   <section class="p"><h2>DARKO, Mapped ${info("How each piece of DARKO's published method is reproduced here.")}</h2><div class="scroll"><table class="t">
@@ -900,7 +900,7 @@ async function methodView() {
       <tr><td class="l">Offense R²</td><td class="big">${fx(rep.box_avpm["box_o weighted R^2"], 2)}</td></tr>
       <tr><td class="l">Defense R²</td><td class="big">${fx(rep.box_avpm["box_d weighted R^2"], 2)}</td></tr>
       <tr><td class="l">Player-Seasons</td><td>${int(rep.box_avpm["player-seasons"])}</td></tr>
-      <tr><td class="l">On/Off Ridge α</td><td>${int(rep.onoff_alpha)}</td></tr>
+      <tr><td class="l">On/Off Prior α</td><td>${int(rep.onoff_alpha)}</td></tr>
       <tr><td class="l">Model Fitted</td><td>${meta.model_fitted ? day(meta.model_fitted, { month: "short", day: "numeric", year: "numeric" }) : "–"}</td></tr>
       <tr><td class="l">Next Refit</td><td>OCT 1</td></tr>
     </tbody></table></section>

@@ -208,7 +208,7 @@ How it maps to DARKO:
 | Rates tuned with differential evolution to predict future games | `scipy.optimize.differential_evolution` on next-game error |
 | Gradient-boosted trees combine the two | Each stat tries decay alone, Kalman alone, a linear mix, and a GBDT, and keeps whichever predicts a held-out season best |
 | Box DPM from projected box score | Weighted ridge of 3-season RAPM on season box rates, applied to the projections |
-| On/off from play-by-play with no box prior | RAPM where games fade with a 1-year half-life |
+| On/off from play-by-play with no box prior | RAPM with a rating per season, each tied to the player's other seasons |
 | Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm` |
 
 Not reproduced:

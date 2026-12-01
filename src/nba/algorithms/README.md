@@ -121,8 +121,12 @@ The weights come from a weighted ridge regression of RAPM on those features, one
 per player-season. The target is three-season RAPM (the season and its neighbours) for
 stability, weighted by possessions. It is fit separately for offense and defense.
 
-**On/off AvPM** is RAPM (step 2) where each stint gets the extra weight
-`0.5^(days ago / 365)`, so it tracks current form.
+**On/off AvPM** is RAPM (step 2) with a rating per player per season
+(`season_rapm.py`). Instead of pulling each season toward zero on its own, the prior
+ties a player's seasons together: a season is expected to sit near last season, may
+drift further from seasons long ago, and stays anchored to a career level. It fits the
+latest season with the six before it, and a player who hasn't played yet this season
+is projected from his earlier ones.
 
 **The blend.** With `P` the player's career possessions on that side of the ball:
 

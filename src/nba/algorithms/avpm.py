@@ -5,8 +5,9 @@ weighted ridge regression of RAPM on season box rates (player-seasons, weighted 
 possessions), fit separately for offense and defense, and then applied each night to
 the *projected* rates.
 
-On/off AvPM is RAPM from play-by-play alone (no box-score prior) where each stint is
-weighted 0.5 ** (days ago / 365), so it tracks current form.
+On/off AvPM is RAPM from play-by-play alone (no box-score prior), with a rating per
+season that the prior ties to the player's other seasons (``season_rapm.py``), so it
+tracks current form without forgetting his history.
 
 AvPM = w * on/off + (1 - w) * box, with w = P / (P + 10,000) on offense and
 P / (P + 6,000) on defense, P being the player's career possessions on that side.
@@ -19,9 +20,11 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from nba.algorithms.season_rapm import SeasonPrior
+
 ONOFF_OFFENSE_K = 10_000
 ONOFF_DEFENSE_K = 6_000
-ONOFF_HALF_LIFE_DAYS = 365.0
+ONOFF_PRIOR = SeasonPrior()
 
 _COUNTING = ("fg2a", "fg3a", "fta", "ast", "tov", "oreb", "dreb", "stl", "blk", "pf", "pfd")
 FEATURE_NAMES = (*_COUNTING, "fg2_value", "fg3_value", "ft_value", "minutes")
@@ -92,14 +95,6 @@ def fit_box_model(
             **dict(zip(FEATURE_NAMES, map(float, beta), strict=True)),
         }
     return BoxModel(league=league, offense=fitted["offense"], defense=fitted["defense"])
-
-
-def fading_weights(
-    dates: pd.Series, as_of: pd.Timestamp, half_life: float = ONOFF_HALF_LIFE_DAYS
-) -> np.ndarray:
-    """On/off RAPM's extra weight per stint: 0.5 ** (days before ``as_of`` / half_life)."""
-    age = (as_of - pd.to_datetime(dates)).dt.days.to_numpy(dtype=float)
-    return 0.5 ** (np.clip(age, 0, None) / half_life)
 
 
 def blend_avpm(box: pd.DataFrame, onoff: pd.DataFrame, career: pd.DataFrame) -> pd.DataFrame:

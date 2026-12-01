@@ -7,3 +7,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+
+# research run outputs (regenerate with the scripts)
+/research/career-season-results/
+/research/avpm-kalshi/*/
+/research/avpm-kalshi/*.log

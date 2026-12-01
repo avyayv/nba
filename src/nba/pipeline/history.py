@@ -2,7 +2,7 @@
 
 * Box AvPM comes from the stat projections each player carried into each game: one
   pass of the filters gives every pre-game projection at once.
-* On/off AvPM comes from a fading RAPM fit "as of" each game date: one cheap ridge solve
+* On/off AvPM comes from a season-by-season RAPM fit "as of" each game date: one solve
   per date, kept in the database, so the nightly run only adds yesterday's.
 * Both are blended with the career possessions the player had *before* that game.
 
@@ -18,11 +18,11 @@ import logging
 import numpy as np
 import pandas as pd
 
-from nba.algorithms.avpm import BoxModel, blend_avpm, fading_weights
+from nba.algorithms.avpm import ONOFF_PRIOR, BoxModel, blend_avpm
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
-from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.return_calibration import apply_return_calibration
+from nba.algorithms.season_rapm import fit_season_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
 from nba.data import store
@@ -93,7 +93,7 @@ def compute_history(
 
     apply_return_calibration(cells, box, spec["box"], injury_boxes)
 
-    onoff = _onoff_snapshots(history, spec, as_of, db)
+    onoff = _onoff_snapshots(history, as_of, db)
     cells = pd.merge_asof(
         cells.sort_values("date"),
         onoff.sort_values("date"),
@@ -118,14 +118,14 @@ def compute_history(
     return out.drop(columns="row")
 
 
-def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, db) -> pd.DataFrame:
-    """Fading RAPM as of the end of every game date before ``as_of``, kept in the
+def _onoff_snapshots(history, as_of: pd.Timestamp, db) -> pd.DataFrame:
+    """Season RAPM as of the end of every game date before ``as_of``, kept in the
     database's ``onoff`` table (when there is one) so each night fits only new dates."""
-    alpha, half_life = spec["onoff"]["alpha"], spec["onoff"]["half_life_days"]
+    p = ONOFF_PRIOR
     table = history.stints.table
     dates = pd.to_datetime(table["game_date"])
-    # Where the data starts is part of the key: every snapshot depends on all games before it.
-    key = f"alpha{alpha:.0f}_hl{half_life:.0f}_from{dates.min():%Y%m%d}"
+    # Where the data starts is part of the key: a snapshot depends on the games before it.
+    key = f"season_a{p.alpha:g}_c{p.career:g}_r{p.rho:g}_n{p.seasons}_from{dates.min():%Y%m%d}"
     wanted = sorted(d for d in dates.unique() if d < as_of)
 
     columns = ["date", "player_id", "onoff_o", "onoff_d"]
@@ -143,8 +143,7 @@ def _onoff_snapshots(history, spec: dict, as_of: pd.Timestamp, db) -> pd.DataFra
     for i, day in enumerate(missing, 1):
         upto = (dates <= day).to_numpy()
         stints = Stints(table[upto].reset_index(drop=True), history.players, 0.0)
-        weights = fading_weights(dates[upto], day, half_life)
-        ratings = fit_rapm(stints, alpha=alpha, weights=weights).ratings
+        ratings = fit_season_rapm(stints, p)
         fresh.append(
             pd.DataFrame(
                 {
