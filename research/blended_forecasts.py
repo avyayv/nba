@@ -1,5 +1,6 @@
 """As-of AvPM research variant: frozen box mapping + monthly fading lineup RAPM, prior rotations."""
 
+import os
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
@@ -50,6 +51,16 @@ def snapshots(db, *, prior_penalties=(), variants=None):
     sd = pd.to_datetime(s.game_date).to_numpy(dtype="datetime64[D]")
     bd = pd.to_datetime(box.game_date).to_numpy(dtype="datetime64[D]")
     dates = pd.period_range(START, END, freq="M")
+    # Research switch (uncommitted): NBA_ONOFF=fade (default), fade<alpha>, ar, ar<window>.
+    mode = os.environ.get("NBA_ONOFF", "fade")
+    if mode.startswith("ar"):
+        from ar_onoff import ar_onoff
+
+        all_stints = db.sql(
+            "select season, game_date, off_home, poss, pts, "
+            + ", ".join(OFF_COLS + DEF_COLS)
+            + " from stints where season >= 2014 and game_date <= '2026-11-27'"
+        ).df()
     bymonth = {}
     if prior_penalties and variants is None:
         raise ValueError("pass an output mapping for prior-centered ratings")
@@ -61,11 +72,18 @@ def snapshots(db, *, prior_penalties=(), variants=None):
         y = 100 * s.pts.to_numpy()[use] / pos
         X_stints = X[use]
         weights = pos * np.exp2(-age[use] / 365)
-        reg = Ridge(alpha=1500, solver="lsqr", tol=1e-6).fit(X_stints, y, sample_weight=weights)
-        on = pd.DataFrame(
-            {"onoff_o": reg.coef_[:n], "onoff_d": -reg.coef_[n : 2 * n]},
-            index=pd.Index(players, name="player_id"),
-        )
+        if mode.startswith("ar"):
+            on = ar_onoff(all_stints, date, window=int(mode[2:] or 6))
+        else:
+            ridge = 1500 if mode == "fade" else float(mode[4:])
+            reg = Ridge(alpha=ridge, solver="lsqr", tol=1e-6).fit(
+                X_stints, y, sample_weight=weights
+            )
+            on = pd.DataFrame(
+                {"onoff_o": reg.coef_[:n], "onoff_d": -reg.coef_[n : 2 * n]},
+                index=pd.Index(players, name="player_id"),
+            )
+        print(month, mode, len(on), flush=True)
         age = (date - bd).astype(int)
         use = (age > 0) & (age <= 1095)
         b = box.loc[use]

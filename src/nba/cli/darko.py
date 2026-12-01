@@ -115,7 +115,7 @@ def _print_report(report: dict) -> None:
     print("\nNext-game RMSE on the held-out season (lower is better)\n")
     print(table.to_string(float_format=lambda v: f"{v:.4f}"))
     print(f"\nBox AvPM fit: {report['box_avpm']}")
-    print(f"On/off RAPM ridge penalty: {report['onoff_alpha']:g}")
+    print(f"On/off RAPM prior strength (alpha): {report['onoff_alpha']:g}")
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -3,8 +3,7 @@
 ``fit`` (occasionally: offseason, or every few weeks)
   * tunes each stat's decay and Kalman filters and trains its blending GBDT,
     holding out one season to report how much each piece helps;
-  * fits Box AvPM against RAPM;
-  * picks the ridge penalty for the fading on/off RAPM.
+  * fits Box AvPM against RAPM.
   It saves everything under ``models/darko/``.
 
 ``update`` (nightly)
@@ -21,13 +20,13 @@ import logging
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from nba.algorithms.avpm import ONOFF_HALF_LIFE_DAYS, BoxModel, fading_weights, fit_box_model
+from nba.algorithms.avpm import ONOFF_PRIOR, BoxModel, fit_box_model
 from nba.algorithms.filters import (
     EPOCH,
     Panel,
@@ -174,7 +173,6 @@ def fit(
         blenders[stat.name] = Blender.train(best, grid, data, panel.day >= burn_in)
 
     box_model, box_report = _fit_box_avpm(history)
-    onoff_alpha = _fit_onoff_alpha(history)
 
     model_dir.mkdir(parents=True, exist_ok=True)
     (model_dir / "model.json").write_text(
@@ -182,7 +180,7 @@ def fit(
             {
                 "stats": {name: p.to_dict() for name, p in params.items()},
                 "box": box_model.to_dict(),
-                "onoff": {"alpha": onoff_alpha, "half_life_days": ONOFF_HALF_LIFE_DAYS},
+                "onoff": asdict(ONOFF_PRIOR),
                 "validation_season": format_season(validation_season),
                 "since": since,
                 "fitted": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"),
@@ -195,7 +193,7 @@ def fit(
     full_report = {
         "projection_rmse": _rmse(report),
         "box_avpm": box_report,
-        "onoff_alpha": onoff_alpha,
+        "onoff_alpha": ONOFF_PRIOR.alpha,
     }
     (model_dir / "report.json").write_text(json.dumps(full_report, indent=2))
     return full_report
@@ -281,13 +279,6 @@ def _fit_box_avpm(history: History) -> tuple[BoxModel, dict]:
         )
     report["player-seasons"] = len(rates)
     return model, report
-
-
-def _fit_onoff_alpha(history: History) -> float:
-    table = history.stints.table
-    as_of = pd.Timestamp(table["game_date"].max())
-    result = fit_rapm(history.stints, weights=fading_weights(table["game_date"], as_of))
-    return result.alpha
 
 
 # ------------------------------------------------------------------------- update

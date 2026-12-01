@@ -130,7 +130,8 @@ def method(s: Store) -> dict:
         "player, going into his next game. Offense + defense.",
         "box": "Box AvPM: the projected box score turned into points with weights fit to "
         "three-season RAPM.",
-        "onoff": "On/Off AvPM: RAPM from play-by-play, each stint weighted 0.5^(days ago / 365).",
+        "onoff": "On/Off AvPM: RAPM from play-by-play, a rating per season tied to the "
+        "player's other seasons.",
         "blend": "On/off weight = P/(P+10000) on offense and P/(P+6000) on defense, "
         "P = career possessions on that side.",
         "projections": "Each of 16 box-score rates: an exponential-decay average and a Kalman "
