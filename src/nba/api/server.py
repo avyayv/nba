@@ -90,13 +90,23 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/teams",
         "Team ratings (roster AvPM weighted by recent minutes), records, projections.",
         Q.teams,
+        (
+            (
+                "season",
+                "a past season, e.g. 2015-16: AvPM at season's end, weighted by "
+                "minutes over the season (default: this season)",
+            ),
+        ),
     ),
     Endpoint(
         "/api/teams/{abbr}",
         "One team: rotation and each player's contribution and on/off, top lineups, "
         "four factors with league ranks, game log.",
         Q.team,
-        (("minutes", "what-if: player:minutes pairs by id or name, e.g. reaves:34,looney:0"),),
+        (
+            ("minutes", "what-if: player:minutes pairs by id or name, e.g. reaves:34,looney:0"),
+            ("season", "a past season, e.g. 2015-16 (default: this season)"),
+        ),
     ),
     Endpoint(
         "/api/teams/{abbr}/rotations",

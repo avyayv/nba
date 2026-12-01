@@ -6,6 +6,8 @@ const TEAM_NAMES = {
   NOP: "New Orleans", NYK: "New York", OKC: "Oklahoma City", ORL: "Orlando", PHI: "Philadelphia", PHX: "Phoenix",
   POR: "Portland", SAC: "Sacramento", SAS: "San Antonio", TOR: "Toronto", UTA: "Utah", WAS: "Washington",
 };
+const OLD_TEAM_NAMES = { NJN: "New Jersey", NOH: "New Orleans", NOK: "New Orleans/OKC", SEA: "Seattle" };
+const teamName = (abbr) => TEAM_NAMES[abbr] || OLD_TEAM_NAMES[abbr] || abbr;
 const STAT_ORDER = ["minutes", "pts", "fg2a", "fg2_pct", "fg3a", "fg3_pct", "fta", "ft_pct", "pfd", "ast", "tov", "oreb", "dreb", "stl", "blk", "pf"];
 const SHORT = { minutes: "MIN/G", pts: "PTS", fg2a: "2PA", fg2_pct: "2P%", fg3a: "3PA", fg3_pct: "3P%", fta: "FTA", ft_pct: "FT%", pfd: "FOULS DRAWN", ast: "AST", tov: "TOV", oreb: "OREB", dreb: "DREB", stl: "STL", blk: "BLK", pf: "FOULS" };
 const KINDS = ["Highlights", "Dunks", "Three-Pointers", "Blocks", "Assists", "Steals", "Layups"];
@@ -265,7 +267,7 @@ async function playersView() {
 }
 
 // Page tabs for a player or team: links, so each tab has its own address.
-const pageTabs = (base, list, cur) => `<nav class="ptabs" aria-label="Sections">${list.map(([k, label], i) => `<a href="${base}${i ? `/${k}` : ""}"${k === cur ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
+const pageTabs = (base, list, cur, suffix = "") => `<nav class="ptabs" aria-label="Sections">${list.map(([k, label], i) => `<a href="${base}${i ? `/${k}` : ""}${suffix}"${k === cur ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
 // A clip grid with Load More, for a player's or team's film tab.
 function filmGrid(el, path, empty) {
   let shown = [];
@@ -420,47 +422,73 @@ const gameLog = (games) => `<table class="t">
     <td>${g.fg2m}-${g.fg2a}</td><td>${g.fg3m}-${g.fg3a}</td><td>${g.ftm}-${g.fta}</td><td>${g.oreb + g.dreb}</td><td>${g.ast}</td><td class="hide-sm">${g.stl}</td><td class="hide-sm">${g.blk}</td><td class="hide-sm">${g.tov}</td>
     <td class="${tone(g.plus_minus)}">${sg(g.plus_minus, 0)}</td><td class="${tone(g.avpm)}">${sg(g.avpm)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="14">No Games</td></tr>`}</tbody></table>`;
 
-async function teamsView() {
-  const teams = await load("teams.json");
+// Team ratings by season. "" is the season in progress; a past season (e.g. "2015-16") rates
+// each team as it played: AvPM at the season's end, weighted by minutes over the season.
+const teamPath = (season, abbr = "") => `teams${season ? `/${season}` : ""}${abbr ? `/${abbr}` : ""}.json`;
+const seasonQ = (season) => (season ? `?season=${season}` : "");
+async function teamSeasons(query) {
+  const meta = await load("meta.json");
+  const all = meta.team_seasons || [meta.season];
+  const want = new URLSearchParams(query || "").get("season");
+  return { all, current: meta.season, season: want && want !== meta.season && all.includes(want) ? want : "" };
+}
+const seasonPick = (id, seasons) => `<span class="tabs"><select id="${id}" aria-label="Season">${seasons.all.map((x) => `<option value="${x}"${x === (seasons.season || seasons.current) ? " selected" : ""}>${x}</option>`).join("")}</select></span>`;
+const PAST_TEAMS_NOTE = "Each player's AvPM after the season's last game × his share of the team's minutes that season.";
+
+async function teamsView(query = "") {
+  const seasons = await teamSeasons(query), { season } = seasons;
+  const teams = await load(teamPath(season));
   const max = Math.max(...teams.map((t) => Math.abs(t.net)));
   const rec = (t) => (t.w == null ? "–" : `${t.w}-${t.l}`);
-  const proj = (t) => (t.proj ? `${Math.round(t.proj.w)}-${Math.round(t.proj.l)}` : "–");
-  app.innerHTML = `<section class="p"><h2>Team Ratings ${info("Player AvPM × each player's minutes over his last 5 games available. 1 point ≈ 2.7 wins.")}</h2>
+  const proj = (t) => (t.proj && !season ? `${Math.round(t.proj.w)}-${Math.round(t.proj.l)}` : "–");
+  app.innerHTML = `<section class="p"><h2>Team Ratings ${info(season ? `${PAST_TEAMS_NOTE} 1 point ≈ 2.7 wins.` : "Player AvPM × each player's minutes over his last 5 games available. 1 point ≈ 2.7 wins.")}<span class="ctl">${seasonPick("tseason", seasons)}</span></h2>
     <div class="scroll"><table class="t" id="teams"><thead><tr><th>#</th><th class="l">Team</th><th class="l hide-sm"></th><th>Rating</th><th class="l pre hide-sm">${" ".repeat(10)}−│+</th><th>Off</th><th>Def</th>
-      <th>W-L</th><th>Proj</th><th class="hide-sm">L10</th><th class="hide-sm">Strk</th><th class="hide-sm">Act Net</th><th class="l hide-sm">Top Three</th></tr></thead>
+      <th>W-L</th><th>${season ? "Pace" : "Proj"}</th><th class="hide-sm">L10</th><th class="hide-sm">Strk</th><th class="hide-sm">Act Net</th><th class="l hide-sm">Top Three</th></tr></thead>
     <tbody>${teams.map((t, i) => {
       const top = [...t.roster].sort((a, b) => b.impact - a.impact).slice(0, 3).map((r) => surname(r.name)).join(", ");
-      return `<tr data-team="${t.team}"><td class="dim">${i + 1}</td><td class="l w"><a href="#/teams/${t.team}">${t.team}</a></td><td class="l dim hide-sm">${esc(TEAM_NAMES[t.team])}</td>
+      return `<tr data-team="${t.team}"><td class="dim">${i + 1}</td><td class="l w"><a href="#/teams/${t.team}${seasonQ(season)}">${t.team}</a></td><td class="l dim hide-sm">${esc(teamName(t.team))}</td>
         <td class="big">${sg(t.net)}</td><td class="l pre hide-sm">${diverge(t.net, max)}</td><td class="${tone(t.o)}">${sg(t.o)}</td><td class="${tone(t.d)}">${sg(t.d)}</td>
-        <td class="w">${rec(t)}</td><td>${proj(t)}</td><td class="hide-sm">${t.last10 ?? "–"}</td><td class="hide-sm ${t.streak?.[0] === "W" ? "pos" : "neg"}">${t.streak || "–"}</td>
+        <td class="w">${rec(t)}</td><td>${season ? `${fx(t.wins, 0)}W` : proj(t)}</td><td class="hide-sm">${t.last10 ?? "–"}</td><td class="hide-sm ${t.streak?.[0] === "W" ? "pos" : "neg"}">${t.streak || "–"}</td>
         <td class="hide-sm ${tone(t.actual_net)}">${sg(t.actual_net, 1)}</td><td class="l dim hide-sm">${esc(top)}</td></tr>`;
     }).join("")}</tbody></table></div></section>`;
   resizers = [];
-  app.querySelectorAll("tr[data-team]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = `#/teams/${tr.dataset.team}`; }));
+  app.querySelectorAll("tr[data-team]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = `#/teams/${tr.dataset.team}${seasonQ(season)}`; }));
+  document.getElementById("tseason").addEventListener("change", (e) => { location.hash = `#/teams${seasonQ(e.target.value === seasons.current ? "" : e.target.value)}`; });
 }
 
 const TEAM_TABS = [["overview", "Overview"], ["minutes", "Minutes"], ["rotation", "Rotation"], ["players", "Players"], ["lineups", "Lineups"], ["games", "Games"], ["film", "Film"]];
 
+// Tabs that only exist for the season in progress: shifts, current rosters and clips.
+const CURRENT_ONLY_TABS = ["rotation", "players", "film"];
+
 async function teamView(abbr, tab = "overview", query = "") {
-  const [t, teams] = await Promise.all([load(`teams/${abbr}.json`), load("teams.json")]);
+  const seasons = await teamSeasons(query), { season } = seasons;
+  const [t, teams] = await Promise.all([load(teamPath(season, abbr)), load(teamPath(season))]);
   const r = t.record, a = t.actual || {};
-  if (!TEAM_TABS.some(([k]) => k === tab)) tab = "overview";
+  const tabList = season ? TEAM_TABS.filter(([k]) => !CURRENT_ONLY_TABS.includes(k)) : TEAM_TABS;
+  if (!tabList.some(([k]) => k === tab)) tab = "overview";
+  const sq = seasonQ(season);
   const rk = (n) => (n == null ? "" : `<span class="dim">#${n}</span>`);
   const games = [...t.games].reverse();
   let w = 0, l = 0;
   const running = games.map((g) => (g.result === "W" ? ++w : ++l, `${w}-${l}`));
-  const gameRows = (list) => list.map((g) => { const i = t.games.indexOf(g); return `<tr><td class="l dim">${g.id ? `<a href="#/game/${g.id}">${day(g.date)}</a>` : day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
+  const gameRows = (list) => list.map((g) => { const i = t.games.indexOf(g); return `<tr><td class="l dim">${g.id ? `<a href="#/game/${g.id}">${day(g.date)}</a>` : day(g.date)}</td><td class="l"><a href="#/teams/${g.opp}${sq}">${g.home ? "vs" : "@ "} ${g.opp}</a></td><td class="l ${g.result === "W" ? "pos" : "neg"}">${g.result}</td>
     <td class="w">${g.pts}-${g.opp_pts}</td><td class="${tone(g.pts - g.opp_pts)}">${sg(g.pts - g.opp_pts, 0)}</td><td class="dim">${running[games.length - 1 - i]}</td></tr>`; }).join("");
   const gameTable = (list) => `<table class="t"><thead><tr><th class="l">Date</th><th class="l">Opp</th><th class="l"></th><th>Score</th><th>Margin</th><th>Record</th></tr></thead><tbody>${gameRows(list)}</tbody></table>`;
 
   const hero = `<section class="p hero">
-    <div class="ph one"><div><h1>${esc(TEAM_NAMES[t.team] || t.team)}</h1><p>#${t.rank} Of ${teams.length} · ${r.w}-${r.l} · ${r.streak || "–"}</p></div></div>
+    <div class="ph one"><div><h1>${esc(teamName(t.team))}</h1><p>${season ? `${r.w}-${r.l} · #${t.rank} Of ${teams.length}` : `#${t.rank} Of ${teams.length} · ${r.w}-${r.l} · ${r.streak || "–"}`} ${seasonPick("tseason", seasons)}</p></div></div>
     <div class="quote"><span class="v ${tone(t.net)}" id="tnet">${sg(t.net)}</span><span class="r" id="tnote">Team Rating</span></div>
     <dl class="kv strip">
       <div><dt>OFF</dt><dd id="to" class="${tone(t.o)}">${sg(t.o)}</dd></div><div><dt>DEF</dt><dd id="td" class="${tone(t.d)}">${sg(t.d)}</dd></div>
-      <div><dt>PROJ</dt><dd id="tproj">${Math.round(t.proj.w)}-${Math.round(t.proj.l)}</dd></div><div><dt>LAST 10</dt><dd>${r.last10}</dd></div>
+      <div><dt>${season ? "PACE" : "PROJ"}</dt><dd id="tproj">${season ? `${fx(t.wins, 0)} W` : `${Math.round(t.proj.w)}-${Math.round(t.proj.l)}`}</dd></div><div><dt>LAST 10</dt><dd>${r.last10}</dd></div>
     </dl></section>
-    ${pageTabs(`#/teams/${t.team}`, TEAM_TABS, tab)}`;
+    ${pageTabs(`#/teams/${t.team}`, tabList, tab, sq)}`;
+  const wireSeason = () => document.getElementById("tseason").addEventListener("change", async (e) => {
+    const next = e.target.value === seasons.current ? "" : e.target.value;
+    const there = (await load(teamPath(next))).some((x) => x.team === t.team);
+    location.hash = there ? `#/teams/${t.team}${tab === "overview" ? "" : `/${tab}`}${seasonQ(next)}` : `#/teams${seasonQ(next)}`;
+  });
 
   if (tab === "overview") {
     const pct = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
@@ -479,14 +507,15 @@ async function teamView(abbr, tab = "overview", query = "") {
         <section class="p"><h2>Four Factors ${info("eFG%: (FG + 0.5 × 3P) / FGA. TOV%: turnovers per possession, team turnovers included, as NBA.com counts them. ORB%: offensive rebounds / (yours + their defensive rebounds) and FT/FGA: free throws made per shot, as Basketball-Reference counts them.")}</h2><div class="scroll"><table class="t">
           <thead><tr><th class="l"></th><th>Team</th><th></th><th></th><th>Opp</th><th></th><th></th></tr></thead>
           <tbody>${factor("eFG%", "efg")}${factor("TOV%", "tov")}${factor("ORB%", "orb")}${factor("FT/FGA", "ftr")}</tbody></table></div></section>
-        <section class="p"><h2>Top Contributors <span class="ctl"><a class="tabs" href="#/teams/${t.team}/minutes"><button type="button" tabindex="-1">Minutes</button></a></span></h2><table class="t"><tbody>
+        <section class="p"><h2>Top Contributors <span class="ctl"><a class="tabs" href="#/teams/${t.team}/minutes${sq}"><button type="button" tabindex="-1">Minutes</button></a></span></h2><table class="t"><tbody>
           ${top.map((p) => `<tr data-id="${p.id}"><td class="l w">${esc(p.name)}</td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="big ${tone(p.impact)}">${sg(p.impact)}</td></tr>`).join("")}</tbody></table></section>
       </div>
       <div class="stack">
         <section class="p"><h2>Point Margin</h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
-        <section class="p"><h2>Last 5 <span class="ctl"><a class="tabs" href="#/teams/${t.team}/games"><button type="button" tabindex="-1">All Games</button></a></span></h2><div class="scroll">${gameTable(t.games.slice(0, 5))}</div></section>
+        <section class="p"><h2>Last 5 <span class="ctl"><a class="tabs" href="#/teams/${t.team}/games${sq}"><button type="button" tabindex="-1">All Games</button></a></span></h2><div class="scroll">${gameTable(t.games.slice(0, 5))}</div></section>
       </div>
     </div>`;
+    wireSeason();
     app.querySelectorAll(".stack tbody").forEach(goRow);
     const margin = games.map((g) => g.pts - g.opp_pts);
     const avg = margin.map((_, i) => { const xs = margin.slice(Math.max(0, i - 4), i + 1); return xs.reduce((sum, x) => sum + x, 0) / xs.length; });
@@ -496,7 +525,7 @@ async function teamView(abbr, tab = "overview", query = "") {
     return;
   }
 
-  if (tab === "rotation") return rotationTab(t, hero);
+  if (tab === "rotation") return rotationTab(t, hero).then(wireSeason);
 
   if (tab === "minutes") {
     const playing = t.rotation.filter((p) => p.min > 0), out = t.rotation.filter((p) => !(p.min > 0));
@@ -511,13 +540,14 @@ async function teamView(abbr, tab = "overview", query = "") {
         <td class="${tone(p.avpm)}">${sg(p.avpm)}</td><td class="hide-sm ${tone(p.o)}">${sg(p.o)}</td><td class="hide-sm ${tone(p.d)}">${sg(p.d)}</td>
         <td class="big" data-imp="${p.id}"></td><td class="hide-sm ${few || tone(p.on)}">${sg(p.on, 1)}</td><td class="hide-sm ${few || tone(p.off)}">${sg(p.off, 1)}</td><td class="${few || tone(diff)}">${sg(diff, 1)}</td></tr>`;
     };
-    app.innerHTML = `${hero}<section class="p"><h2>Minutes ${info("Each player's average over his last 5 games available (injuries skipped), fitted to 240. Edit them to try a lineup; everyone else adjusts to fill 240.")}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
+    app.innerHTML = `${hero}<section class="p"><h2>Minutes ${info(`${season ? `Each player's minutes per team game that season, scaled to 240; ${PAST_TEAMS_NOTE.split(" × ")[0]}.` : "Each player's average over his last 5 games available (injuries skipped), fitted to 240."} Edit them to try a lineup; everyone else adjusts to fill 240.`)}<span class="ctl"><span class="tabs"><button type="button" id="reset" disabled>Reset</button></span></span></h2>
       <p class="whatif" id="whatif"></p><div class="scroll"><table class="t" id="rotation">
       <thead><tr><th class="l">Player</th><th>Min</th><th class="hide-sm"></th><th class="l hide-sm">Last 5 →</th><th class="hide-sm">Szn</th><th>AvPM</th><th class="hide-sm">Off</th><th class="hide-sm">Def</th>
         <th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th><th class="hide-sm" title="Team net per 100 possessions with him on the floor">Net On</th><th class="hide-sm" title="Team net per 100 possessions with him off the floor">Net Off</th><th title="Net on minus net off; grey under 150 possessions">On−Off</th></tr></thead>
       <tbody>${playing.map(rotRow).join("")}${out.length ? `<tr><td class="l dim" colspan="12">Out</td></tr>${out.map(rotRow).join("")}` : ""}</tbody></table></div></section>`;
+    wireSeason();
     goRow(document.querySelector("#rotation tbody"));
-    whatIf(t, teams, query);
+    whatIf(t, teams, query, season);
     return;
   }
 
@@ -536,6 +566,7 @@ async function teamView(abbr, tab = "overview", query = "") {
     render();
     sortable(document.getElementById("board"), state, render);
     goRow(tbody);
+    wireSeason();
     return;
   }
 
@@ -543,16 +574,19 @@ async function teamView(abbr, tab = "overview", query = "") {
     app.innerHTML = `${hero}<section class="p"><h2>Lineups ${info("Most-used five-man units, per 100 possessions, garbage time excluded.")}</h2><div class="scroll"><table class="t">
       <thead><tr><th class="l">Lineup</th><th>Poss</th><th>ORtg</th><th>DRtg</th><th>Net</th><th class="l hide-sm"></th></tr></thead>
       <tbody>${t.lineups.map((u) => `<tr><td class="l w">${u.ids.map((id, i) => `<a href="#/player/${id}">${esc(surname(u.names[i]))}</a>`).join(" · ")}</td><td>${int(u.poss)}</td><td>${fx(u.ortg)}</td><td>${fx(u.drtg)}</td><td class="big ${tone(u.net)}">${sg(u.net, 1)}</td><td class="l pre hide-sm">${diverge(u.net ?? 0, 40, 10)}</td></tr>`).join("") || `<tr><td class="l dim">None Yet</td></tr>`}</tbody></table></div></section>`;
+    wireSeason();
     return;
   }
 
   if (tab === "games") {
     app.innerHTML = `${hero}<section class="p"><h2>Games <span class="ctl dim">${r.w}-${r.l} · Home ${r.home} · Away ${r.away}</span></h2><div class="scroll">${gameTable(t.games)}</div></section>`;
+    wireSeason();
     return;
   }
 
   app.innerHTML = `${hero}<section class="p"><h2>Film <span class="ctl"><a class="tabs" href="#/film?team=${t.team}"><button type="button" tabindex="-1">Film Room</button></a></span></h2><div id="film"><p class="msg">LOADING CLIPS…</p></div></section>`;
   filmGrid(document.getElementById("film"), `/teams/${t.team}/clips`, "NO RECENT CLIPS");
+  wireSeason();
 }
 
 // Clock time for seconds since tip-off: "Q2 6:12", "OT1 2:40".
@@ -650,7 +684,7 @@ function fillMinutes(mins, room) {
 // What-if minutes on a team page. Players given minutes keep them; everyone else who is
 // playing fills the rest of the 240 with fillMinutes (if the set minutes alone pass 240,
 // all scale down together). Mirrors what_if() in src/nba/web/teams.py.
-function whatIf(t, teams, query) {
+function whatIf(t, teams, query, season = "") {
   const base = new Map(t.rotation.map((p) => [p.id, p.min || 0]));
   const byId = new Map(t.rotation.map((p) => [p.id, p]));
   const set = new Map();
@@ -695,12 +729,15 @@ function whatIf(t, teams, query) {
     $("tnet").textContent = sg(net); $("tnet").className = `v ${tone(net)}`;
     $("tnote").innerHTML = set.size ? `<b class="amb">What If</b><br>Was ${sg(t.net)} · #${t.rank} → #${rank}` : "Team Rating";
     show($("to"), set.size ? o : t.o); show($("td"), set.size ? d : t.d);
-    $("tproj").textContent = `${Math.round(rec.w)}-${Math.round(rec.l)}`;
-    $("whatif").innerHTML = set.size ? `<b class="amb">What If</b> <b class="w">${sg(net)}</b> <span class="${tone(net - t.net)}">(${sg(net - t.net)})</span> · #${rank} · ${Math.round(rec.w)}-${Math.round(rec.l)}` : "";
+    $("tproj").textContent = season ? `${Math.round(rec.wins)} W` : `${Math.round(rec.w)}-${Math.round(rec.l)}`;
+    $("whatif").innerHTML = set.size ? `<b class="amb">What If</b> <b class="w">${sg(net)}</b> <span class="${tone(net - t.net)}">(${sg(net - t.net)})</span> · #${rank} · ${season ? `${Math.round(rec.wins)} W pace` : `${Math.round(rec.w)}-${Math.round(rec.l)}`}` : "";
     $("whatif").hidden = !set.size;
     $("reset").disabled = !set.size;
     const q = [...set].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(",");
-    history.replaceState(null, "", `#/teams/${t.team}/minutes${q ? `?minutes=${q}` : ""}`);
+    const params = new URLSearchParams();
+    if (season) params.set("season", season);
+    if (q) params.set("minutes", q);
+    history.replaceState(null, "", `#/teams/${t.team}/minutes${params.size ? `?${params.toString().replaceAll("%3A", ":").replaceAll("%2C", ",")}` : ""}`);
   };
   const table = $("rotation");
   table.addEventListener("input", (e) => {
@@ -849,7 +886,7 @@ async function methodView() {
       <p class="dim">Report text is grouped by body region and condition (adapted from the IOC 2020 injury surveillance framework) for research on return timing; those return forecasts are not yet used in any rating.</p>`)}
   <div class="grid two">
     ${block("4 · Teams &amp; Games", `
-      <p><b>TEAMS</b> Player AvPM × minutes, fitted to 240 a game (each player gives or takes in proportion to m × (48 − m), so stars move less than the bench), centred on the average team. 1 point ≈ 2.7 wins over a season.</p>
+      <p><b>TEAMS</b> Player AvPM × minutes, fitted to 240 a game (each player gives or takes in proportion to m × (48 − m), so stars move less than the bench), centred on the average team. 1 point ≈ 2.7 wins over a season. Past seasons rate each team as it played: AvPM after the season's last game × each player's share of the team's minutes that season.</p>
       <p><b>WIN %</b> Φ((margin + drift·r) / (20.3·√r)), r the share of 48 minutes left, drift = 3.78 + 2.02 × rating edge with tonight's actives. Fitted 2015-16 to 2024-25; Brier 0.145 on 2025-26.</p>
       <p><b>LIVE</b> Before the last five minutes of regulation, eligible games switch to a rotation model: projected minutes, availability, fouls, possession, score and clock.</p>
       <p><b>MARKETS</b> Kalshi and Polymarket prices are shown alongside for comparison, never as inputs.</p>`)}
@@ -1210,7 +1247,7 @@ addEventListener("keydown", (e) => {
 const routes = [
   [/^#?\/?$/, playersView, "players"],
   [/^#\/player\/(\d+)(?:\/([a-z]+))?(?:\?(.*))?$/, playerView, "players"],
-  [/^#\/teams$/, teamsView, "teams"],
+  [/^#\/teams(?:\?(.*))?$/, teamsView, "teams"],
   [/^#\/teams\/([A-Z]{3})(?:\/([a-z]+))?(?:\?(.*))?$/, teamView, "teams"],
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],

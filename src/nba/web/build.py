@@ -6,6 +6,8 @@ players.json           the leaderboard: every active player's current AvPM and p
 players/{id}.json      one player's AvPM history, projections, seasons and game log
 teams.json             every team: rating, record, rotation (see web/teams.py)
 teams/{abbr}.json      one team's page: rotation, lineups, on/off, four factors, games
+teams/{season}.json    every team in a past season (e.g. teams/2015-16.json), as teams.json
+teams/{season}/{abbr}.json  one team's page in a past season
 rotations/{abbr}.json  who was on the floor when, every game this season
 rapm.json              season RAPM leaderboards
 
@@ -145,12 +147,14 @@ def build_site(
         pages[f"teams/{team}.json"] = page
         if len(shifts) and len(results):
             pages[f"rotations/{team}.json"] = build_rotations(shifts, results, names, team)
+    pages.update(_past_teams(cells, history, season))
     pages["rapm.json"] = rapm
     meta = {
         "built": datetime.now(UTC).isoformat(timespec="seconds"),
         "as_of": as_of,
         "through": through,
         "season": format_season(season),
+        "team_seasons": [format_season(s) for s in sorted(history.box["season"].unique())][::-1],
         "games": int(games.loc[games["season"] == season, "game_id"].nunique()),
         "players": len(players),
         "league": league,
@@ -294,6 +298,35 @@ def _seasons(box: pd.DataFrame, played: pd.DataFrame, rapm_by: dict) -> list[dic
             }
         )
     return rows[::-1]
+
+
+def _past_teams(cells: pd.DataFrame, history, season: int) -> dict[str, object]:
+    """Team pages for every finished season: each player's AvPM after the season's last
+    game, weighted by his minutes that season (``build_teams(whole_season=True)``)."""
+    played = cells[~cells["is_today"]]  # in date order for each player
+    end = played.groupby(["season", "player_id"])[["avpm", "o_avpm", "d_avpm"]].last()
+    box, stints, results = history.box, history.stints.table, history.results
+    result_season = results["game_id"].map(season_of) if len(results) else None
+    pages: dict[str, object] = {}
+    for s in sorted(box["season"].unique()):
+        if s >= season:
+            continue
+        b = box[box["season"] == s]
+        roster = (
+            b.groupby(["player_id", "team"])
+            .agg(name=("name", "last"), games_this_season=("game_id", "nunique"))
+            .reset_index("team")
+        )
+        roster = roster.join(end.loc[s], how="inner")
+        r = results[result_season == s] if len(results) else results
+        summary, team_pages = build_teams(
+            roster, b, stints[stints["season"] == s], r, whole_season=True
+        )
+        label = format_season(s)
+        pages[f"teams/{label}.json"] = summary
+        for team, page in team_pages.items():
+            pages[f"teams/{label}/{team}.json"] = {**page, "season": label}
+    return pages
 
 
 def _season_rapm(history, season: int, db) -> dict:

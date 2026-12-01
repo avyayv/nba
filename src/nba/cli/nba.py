@@ -381,8 +381,8 @@ def _commands() -> dict:
         ),
         "teams": (
             "team net ratings",
-            lambda p: None,
-            lambda a: ("/api/teams", {}),
+            lambda p: p.add_argument("--season", help="a past season, e.g. 2015-16"),
+            lambda a: ("/api/teams", {"season": a.season}),
             lambda d, a: _teams_text(d),
         ),
         "team": (
@@ -394,8 +394,12 @@ def _commands() -> dict:
                     help="what-if: player:minutes pairs, e.g. reaves:34,looney:0; the rest "
                     "of the rotation rescales to 240",
                 ),
+                p.add_argument("--season", help="a past season, e.g. 2015-16"),
             ),
-            lambda a: (f"/api/teams/{a.abbr.upper()}", {"minutes": a.minutes}),
+            lambda a: (
+                f"/api/teams/{a.abbr.upper()}",
+                {"minutes": a.minutes, "season": a.season},
+            ),
             lambda d, a: _team_text(d),
         ),
         "rotation": (

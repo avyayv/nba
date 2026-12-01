@@ -61,6 +61,15 @@ def store(tmp_path):
     ]))  # fmt: skip
     (data / "teams").mkdir()
     (data / "teams" / "DEN.json").write_text(json.dumps(build_teams(*season())[1]["AAA"]))
+    # A past season, rated over the whole season.
+    past_summary, past_pages = build_teams(*season(), whole_season=True)
+    (data / "teams" / "2005-06.json").write_text(
+        json.dumps([{**t, "team": {"AAA": "SEA", "BBB": "NJN"}[t["team"]]} for t in past_summary])
+    )
+    (data / "teams" / "2005-06").mkdir()
+    (data / "teams" / "2005-06" / "SEA.json").write_text(
+        json.dumps({**past_pages["AAA"], "team": "SEA"})
+    )
     shifts = pd.DataFrame(
         [("g1", "DEN", 1, 0.0, 600.0, 4), ("g1", "DEN", 1, 900.0, 2880.0, -1)],
         columns=["game_id", "team", "player_id", "start", "end", "pm"],
@@ -76,7 +85,7 @@ def store(tmp_path):
     (data / "rapm.json").write_text(json.dumps({"2026-27": {"alpha": 2000, "rows": rows}}))
     (data / "meta.json").write_text(json.dumps({
         "built": "2026-11-26T08:00:00+00:00", "as_of": "2026-11-26", "through": "2026-11-25",
-        "season": "2026-27", "games": 200, "players": 4, "league": {}, "stats": [],
+        "season": "2026-27", "team_seasons": ["2026-27", "2005-06"], "games": 200, "players": 4, "league": {}, "stats": [],
         "report": {"projection_rmse": {}, "box_avpm": {}, "onoff_alpha": 1000}}))  # fmt: skip
 
     clips = ClipCatalog(tmp_path / "clips.sqlite3")
@@ -148,6 +157,19 @@ def test_team_what_if_finds_players_by_name(store):
     status, page = get(store, "/api/teams/DEN", minutes="player 3:30")
     assert status == 200 and page["what_if"]["change"] > 0
     assert {r["id"]: r["min"] for r in page["what_if"]["rotation"]}[3] == 30
+
+
+def test_teams_of_a_past_season(store):
+    assert get(store, "/api/teams")[1]["rows"][0]["team"] == "DEN"
+    status, d = get(store, "/api/teams", season="2005-06")
+    assert status == 200 and d["season"] == "2005-06" and d["seasons"] == ["2026-27", "2005-06"]
+    assert [(r["team"], r["name"]) for r in d["rows"]] == [
+        ("SEA", "Seattle SuperSonics"), ("NJN", "New Jersey Nets")]  # fmt: skip
+    status, page = get(store, "/api/teams/SEA", season="2005-06", minutes="player 1:30")
+    assert status == 200 and page["season"] == "2005-06" and page["what_if"]["change"] < 0
+    assert get(store, "/api/teams/DEN", season="2005-06")[0] == 404
+    status, err = get(store, "/api/teams", season="1999-00")
+    assert status == 404 and err["matches"] == ["2026-27", "2005-06"]
 
 
 def test_rotations_pick_a_game_by_date(store):

@@ -12,6 +12,10 @@ night. The minutes are then fitted to a 240-minute game (``fill_minutes``). For
 seasons without DNP data
 (before 2026-27), any game a player didn't play counts as missed.
 
+Past seasons (``whole_season``) describe the team that season as it played: each
+player's minutes are his total for the team over its games, scaled to 240, and his
+AvPM is his rating after the season's last game.
+
 Everything else is this season as played: record, points per 100 possessions, the four
 factors, five-man lineups and each player's on/off, from the box scores and the
 lineup-tagged stints (garbage time excluded).
@@ -39,10 +43,13 @@ def build_teams(
     stints: pd.DataFrame,
     results: pd.DataFrame,
     dnps: pd.DataFrame | None = None,
+    whole_season: bool = False,
 ) -> tuple[list[dict], dict[str, dict]]:
     """``current``: players indexed by id (name, team, avpm, o_avpm, d_avpm,
-    games_this_season). ``box``, ``stints``, ``results`` and ``dnps`` (who didn't play
-    and why, games.DNP_COLUMNS): this season only.
+    games_this_season); with ``whole_season`` a player traded mid-season has a row for
+    each team. ``box``, ``stints``, ``results`` and ``dnps`` (who didn't play and why,
+    games.DNP_COLUMNS): one season only. ``whole_season``: weight players by their
+    minutes over the whole season, for a season that's over (see the module docstring).
 
     Returns (summary of every team, sorted best first; each team's full page)."""
     results = results if len(results) else _results_from_box(box)
@@ -52,7 +59,7 @@ def build_teams(
 
     pages = {}
     for team, roster in current[current["games_this_season"] > 0].groupby("team"):
-        rotation = _rotation(team, roster, box, dnps)
+        rotation = _rotation(team, roster, box, dnps, whole_season)
         o = float((rotation["o_avpm"] * rotation["share"] / 48).sum())
         d = float((rotation["d_avpm"] * rotation["share"] / 48).sum())
         played = games[games["team"] == team]
@@ -86,6 +93,8 @@ def build_teams(
         p["o"], p["d"] = _r(p["o"] - mean_o), _r(p["d"] - mean_d)
         p["net"] = _r(p["o"] + p["d"])
         p["wins"], p["proj"] = projection(p["net"], p["record"]["w"], p["record"]["l"])
+        if whole_season:  # over, however many games it had (66 in 2011-12)
+            p["proj"] = {"w": p["record"]["w"], "l": p["record"]["l"]}
 
     order = sorted(pages, key=lambda t: -pages[t]["net"])
     _rank(pages, order)
@@ -180,11 +189,16 @@ def what_if(page: dict, minutes: dict[int, float], other_nets: list[float]) -> d
 
 
 def _rotation(
-    team: str, roster: pd.DataFrame, box: pd.DataFrame, dnps: pd.DataFrame | None
+    team: str,
+    roster: pd.DataFrame,
+    box: pd.DataFrame,
+    dnps: pd.DataFrame | None,
+    whole_season: bool = False,
 ) -> pd.DataFrame:
     """Roster with ``base`` (minutes per game over his last few games available, see the
     module docstring), ``recent`` (base, or 0 if he missed the latest game), ``share``
-    (recent scaled to 240) and per-game detail."""
+    (recent scaled to 240) and per-game detail. ``whole_season``: base and recent are his
+    minutes per team game over the season, and share is them scaled to 240."""
     mine = box[box["team"] == team]
     dates = mine.groupby("game_id")["game_date"].first().sort_values()
     games = list(dates.index)
@@ -204,12 +218,16 @@ def _rotation(
         available = [g for g in since if _get(minutes, pid, g) is not None or (g, pid) in benched]
         last = available[-RECENT_GAMES:]
         base = sum(_get(minutes, pid, g) or 0.0 for g in last) / len(last) if last else 0.0
+        recent = base if available and available[-1] == games[-1] else 0.0
+        if whole_season:
+            total = float(minutes.loc[pid].sum()) if pid in minutes.index else 0.0
+            base = recent = total / len(games)
         since = [g for g in window if g in since]
         rows.append(
             {
                 "player_id": pid,
                 "base": base,
-                "recent": base if available and available[-1] == games[-1] else 0.0,
+                "recent": recent,
                 "last_minutes": [_get(minutes, pid, g) for g in window],
                 "starts": int(sum(bool(_get(starts, pid, g)) for g in since)),
                 "season_mpg": float(minutes.loc[pid].mean()) if pid in minutes.index else 0.0,
@@ -217,7 +235,11 @@ def _rotation(
             }
         )
     out = roster.join(pd.DataFrame(rows).set_index("player_id"))
-    share = fill_minutes(out.loc[out["recent"] > 0, "recent"].to_dict())
+    playing = out.loc[out["recent"] > 0, "recent"]
+    if whole_season:  # as the minutes were shared, overtime aside
+        share = (playing * TEAM_MINUTES / playing.sum()).to_dict()
+    else:
+        share = fill_minutes(playing.to_dict())
     out["share"] = pd.Series(share, dtype=float).reindex(out.index).fillna(0.0)
     return out.sort_values(["share", "avpm"], ascending=False)
 
