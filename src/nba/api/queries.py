@@ -35,6 +35,14 @@ TEAM_NAMES = {
     "POR": "Portland Trail Blazers", "SAC": "Sacramento Kings", "SAS": "San Antonio Spurs",
     "TOR": "Toronto Raptors", "UTA": "Utah Jazz", "WAS": "Washington Wizards",
 }  # fmt: skip
+# Abbreviations from past seasons, and names a franchise used to go by (until that season).
+OLD_TEAM_NAMES = {
+    "NJN": "New Jersey Nets",
+    "NOH": "New Orleans Hornets",
+    "NOK": "New Orleans/Oklahoma City Hornets",
+    "SEA": "Seattle SuperSonics",
+}
+NAMED_UNTIL = {"CHA": ("2013-14", "Charlotte Bobcats")}
 ROTATION_GAMES, ROTATION_MINUTES = 5, 15  # the site's "rotation player" cut
 PLAYER_SORTS = ("avpm", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team")
 RAPM_SORTS = ("rapm", "o", "d", "poss", "name", "team")
@@ -240,30 +248,56 @@ def distribution(s: Store) -> dict:
 TEAM_FIELDS = ("net", "o", "d", "wins", "proj", "w", "l", "last10", "streak", "actual_net")
 
 
-def teams(s: Store) -> dict:
+def team_name(abbr: str, season: str = "") -> str:
+    until = NAMED_UNTIL.get(abbr)
+    if until and season and season <= until[0]:
+        return until[1]
+    return TEAM_NAMES.get(abbr) or OLD_TEAM_NAMES.get(abbr, abbr)
+
+
+def _team_season(s: Store, season: str) -> tuple[str, list[str], str]:
+    """(the season, every season with team ratings, the path its team pages sit under).
+    Past seasons' teams are rated as they played over the whole season."""
+    try:
+        meta = s.load("meta.json")
+    except NotFound:
+        meta = {}
+    current = meta.get("season", "")
+    known = meta.get("team_seasons") or [current]
+    if not season or season == current:
+        return current, known, "teams"
+    if season not in known:
+        raise NotFound(f"no team ratings for {season!r}", known)
+    return season, known, f"teams/{season}"
+
+
+def teams(s: Store, season: str = "") -> dict:
+    label, known, base = _team_season(s, season)
     rows = [
-        {"rank": i + 1, "team": t["team"], "name": TEAM_NAMES.get(t["team"], t["team"]),
+        {"rank": i + 1, "team": t["team"], "name": team_name(t["team"], label),
          **{k: t.get(k) for k in TEAM_FIELDS}}
-        for i, t in enumerate(s.load("teams.json"))
+        for i, t in enumerate(s.load(f"{base}.json"))
     ]  # fmt: skip
-    return {"rows": rows}
+    return {"season": label, "seasons": known, "rows": rows}
 
 
-def team(s: Store, abbr: str, minutes: str = "") -> dict:
+def team(s: Store, abbr: str, minutes: str = "", season: str = "") -> dict:
     """The team's full page (rotation, lineups, on/off, four factors, games), or for a
-    site built before team pages existed, its summary row.
+    site built before team pages existed, its summary row. ``season``: a past season
+    (e.g. 2015-16), its players weighted by their minutes over the whole season.
 
     ``minutes`` ("reaves:34,looney:0", players by id or name) adds ``what_if``: the
     rating with those minutes set and the rest of the rotation rescaled to 240."""
     abbr = abbr.upper()
-    all_teams = s.load("teams.json")
+    label, _, base = _team_season(s, season)
+    all_teams = s.load(f"{base}.json")
     for i, t in enumerate(all_teams):
         if t["team"] == abbr:
             try:
-                page = s.load(f"teams/{abbr}.json")
+                page = s.load(f"{base}/{abbr}.json")
             except NotFound:
                 page = t
-            out = {**page, "rank": i + 1, "name": TEAM_NAMES.get(abbr, abbr)}
+            out = {**page, "rank": i + 1, "name": team_name(abbr, label), "season": label}
             if minutes:
                 if "rotation" not in page:
                     raise ValueError("this build has no rotation to edit")

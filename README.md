@@ -52,7 +52,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/players/{id or name}` | ratings, history, projected box score, game log |
 | `/api/players/{key}/clips` | that player's clips |
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
-| `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if) |
+| `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `season=2015-16` for a past season) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/games` | games on a date (`date`, default today): score, clock, win probability, Kalshi and Polymarket odds |
@@ -232,7 +232,10 @@ that night instead), and a new arrival counts from the games since he joined. Th
 minutes are fitted to 240 a game, each player giving or taking a share in proportion
 to m × (48 − m), so a 37-minute star moves less than the bench around him. Projected records add the current
 record to the remaining games played at that strength. The rest of a team page is the
-season as played, from box scores and lineup stints (`src/nba/web/teams.py`).
+season as played, from box scores and lineup stints (`src/nba/web/teams.py`). Every
+past season since 2003-04 has team pages too, rating each team as it played: each
+player's AvPM after the season's last game, weighted by his share of the team's minutes
+that season.
 
 ### Win probability
 

@@ -123,6 +123,25 @@ def test_minutes_skip_games_a_player_was_unavailable_for():
     assert rotation[5]["min"] > 30
 
 
+def test_a_past_season_weights_players_by_their_minutes_over_it():
+    current, box, stints, results = season()
+    # 4 also played 12 a game for BBB in g1-g4 before the trade: a row for each team.
+    box = pd.concat([box, pd.DataFrame([_line(g, "BBB", 4, 12.0) for g in range(1, 5)])])
+    traded = current.loc[[4]].assign(team="BBB", games_this_season=4)
+    current = pd.concat([current, traded])
+    summary, pages = build_teams(current, box, stints, results, whole_season=True)
+    aaa = {r["id"]: r for r in pages["AAA"]["rotation"]}
+    bbb = {r["id"]: r for r in pages["BBB"]["rotation"]}
+    # Minutes per team game: 3's one game still counts (34 / 6), unlike a forecast that
+    # drops a player who is out now. AAA's minutes already add to 240 a game.
+    assert (aaa[1]["min"], aaa[3]["min"], aaa[4]["min"]) == (40.0, 5.7, 6.7)
+    # BBB played 288 minutes a game with 4 in g1-g4, scaled to 240: 4's 8 a game is 6.7.
+    assert bbb[4]["min"] == pytest.approx(8 * 240 / 248, abs=0.05)
+    for page in pages.values():
+        assert sum(r["min"] for r in page["rotation"]) == pytest.approx(240, abs=0.2)
+    assert summary[0]["proj"] == {"w": 6, "l": 1}  # the season is over: the record stands
+
+
 def test_turnover_rate_counts_turnovers_charged_to_the_team():
     _, pages = build_teams(*season())
     # AAA: 39 player lines with 2 turnovers each, plus 6 team turnovers (g7 has no box
