@@ -1,5 +1,6 @@
 """The database: writes land all at once or not at all; parsed seasons come back intact."""
 
+import duckdb
 import pandas as pd
 import pytest
 
@@ -34,3 +35,28 @@ def test_parsed_seasons_round_trip_and_only_a_complete_matching_parse_is_reused(
         assert back.excluded == report["excluded"]
         assert load_parsed(db, 2010, "regular", "1_legacy3") is None  # parser changed
         assert load_parsed(db, 2011, "regular", "1_legacy2") is None  # incomplete load
+
+
+def test_a_running_reader_serves_each_new_build(tmp_path):
+    path = tmp_path / "nba.duckdb"
+    reader = store.Reader(path)
+    for name in ("Jokić", "Reaves"):
+        with store.writer(path) as db:
+            store.replace(db, "players", pd.DataFrame({"id": [1], "name": [name]}))
+        assert reader.cursor().execute("SELECT name FROM players").fetchall() == [(name,)]
+
+
+def test_the_reader_is_read_only_and_sandboxed(tmp_path):
+    path = tmp_path / "nba.duckdb"
+    with store.writer(path) as db:
+        store.replace(db, "players", pd.DataFrame({"id": [1], "name": ["Jokić"]}))
+    (tmp_path / "secret.csv").write_text("a\n1\n")
+    cur = store.Reader(path).cursor()
+    for q in [
+        "INSERT INTO players VALUES (2, 'x')",
+        f"SELECT * FROM read_csv('{tmp_path / 'secret.csv'}')",
+        f"ATTACH '{tmp_path / 'other.duckdb'}' AS other",
+        "SET enable_external_access = true",
+    ]:
+        with pytest.raises(duckdb.Error):
+            cur.execute(q).fetchall()
