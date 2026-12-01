@@ -48,14 +48,11 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 DEFAULT_PATH = Path("data/nba.duckdb")
-# Readers get a sandbox: no files, no network, bounded memory.
-READ_CONFIG = {
-    "access_mode": "READ_ONLY",
-    "enable_external_access": False,
-    "lock_configuration": True,
-    "memory_limit": "256MB",
-    "threads": 2,
-}
+# Readers get a sandbox: read-only, no files, no network, bounded memory. The file is
+# attached first, so external access is cut and the configuration locked after.
+READ_CONFIG = {"memory_limit": "256MB", "threads": 2}
+READ_SANDBOX = ("SET enable_external_access = false", "SET lock_configuration = true")
+READ_CATALOG = "nba"
 
 
 @contextmanager
@@ -111,13 +108,27 @@ class Reader:
             stamp = (st.st_ino, st.st_mtime_ns)
             if stamp != self._stamp:
                 # The old connection is dropped, not closed: requests in flight finish on it.
-                self._db = duckdb.connect(str(self.path), config=READ_CONFIG)
+                self._db = _open_read_only(self.path)
                 self._stamp = stamp
-            return self._db.cursor()
+            cur = self._db.cursor()
+            cur.execute(f"USE {READ_CATALOG}")
+            return cur
 
     @property
     def version(self) -> tuple | None:
         return self._stamp
+
+
+def _open_read_only(path: Path) -> duckdb.DuckDBPyConnection:
+    """A new in-memory database with ``path`` attached read-only. Not
+    ``duckdb.connect(path)``: that hands back the instance this process already has open
+    for the path, still reading the file the writer has since replaced, so the API kept
+    serving the old build until it restarted."""
+    db = duckdb.connect(":memory:", config=READ_CONFIG)
+    db.execute(f"ATTACH '{path}' AS {READ_CATALOG} (READ_ONLY)")
+    for statement in READ_SANDBOX:
+        db.execute(statement)
+    return db
 
 
 # ------------------------------------------------------------------------- tables
