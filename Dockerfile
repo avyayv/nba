@@ -1,4 +1,4 @@
-# Worker: pulls NBA data, runs DARKO nightly, writes the static site.
+# Worker: pulls NBA data, runs AvPM nightly, writes the static site.
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.11.3 /uv /usr/local/bin/uv
 

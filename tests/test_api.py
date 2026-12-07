@@ -96,7 +96,7 @@ def store(tmp_path):
         _clip("4", "Expired Jokic clip", "2026-11-12", "Dunks", "DEN", "Nikola Jokic", 10,
               expires="2001-01-01T00:00:00Z"),
     ])  # fmt: skip
-    # Publish those pages into a database, as `darko publish` does, plus one table for SQL.
+    # Publish those pages into a database, as `avpm publish` does, plus one table for SQL.
     db_path = tmp_path / "nba.duckdb"
     with store_db.writer(db_path) as conn:
         store_db.write_pages(conn, {

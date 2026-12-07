@@ -2,9 +2,9 @@
 
 nba.data        collect and clean games: API client, game parser, season loader
 nba.algorithms  the math: stints, RAPM, stat filters, projections, AvPM
-nba.pipeline    the nightly DARKO-style run that ties them together
+nba.pipeline    the nightly AvPM run that ties them together
 nba.web         writes the static site's JSON
-nba.cli         the `rapm` and `darko` commands
+nba.cli         the `nba`, `rapm` and `avpm` commands
 """
 
 from nba.algorithms.rapm import RAPMResult, fit_rapm

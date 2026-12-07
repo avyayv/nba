@@ -1,4 +1,4 @@
-"""The box-score components DARKO projects, each as a rate with its own exposure.
+"""The box-score components AvPM projects, each as a rate with its own exposure.
 
 Counting stats are projected per 100 possessions on court, shooting percentages per
 attempt, and minutes per game played. Every component gets its own decay rate, Kalman

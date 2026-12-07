@@ -7,7 +7,7 @@ files in this order; each one is short and starts with its own derivation.
 |---|---|---|
 | 1 | [`stints.py`](stints.py) | Possessions grouped into stints: same ten players, one offense |
 | 2 | [`rapm.py`](rapm.py) | Ridge regression of points per 100 on who was on the floor |
-| 3 | [`stats.py`](stats.py) | The 16 box-score rates DARKO projects, and what each is "per" |
+| 3 | [`stats.py`](stats.py) | The 16 box-score rates AvPM projects, and what each is "per" |
 | 4 | [`filters.py`](filters.py) | Two projections per stat: an exponential decay and a Kalman filter |
 | 5 | [`projections.py`](projections.py) | Tuning both filters, then blending them into one projection |
 | 6 | [`avpm.py`](avpm.py) | Box AvPM, on/off AvPM, and the blend into AvPM |
@@ -131,12 +131,18 @@ is projected from his earlier ones.
 **The blend.** With `P` the player's career possessions on that side of the ball:
 
 ```
-w_off = P / (P + 10,000)      w_def = P / (P + 6,000)
+w_off = 0.3 · P / (P + 250)      w_def = 0.4 · P / (P + 250)
 
-AvPM_off = w_off · OnOff_off + (1 − w_off) · Box_off
-AvPM_def = w_def · OnOff_def + (1 − w_def) · Box_def
+AvPM_off = 1.31 · (w_off · OnOff_off + (1 − w_off) · Box_off)
+AvPM_def = 1.31 · (w_def · OnOff_def + (1 − w_def) · Box_def)
 AvPM     = AvPM_off + AvPM_def
 ```
 
-A rookie's AvPM is mostly box score. A veteran with several seasons of possessions is
-mostly on/off.
+A debut is all box score. After a few games on/off gets its full share, at most 30% on
+offense and 40% on defense, so the box score carries most of the weight for everyone.
+DARKO's weights, P/(P+10,000) and P/(P+6,000), go almost all on/off for a veteran; the
+capped weights predicted future stints better. They were tuned on 2014-15 to 2020-21
+with a box model refit each season on earlier seasons only, and tested on 2021-22 to
+2026-27. Leaning on the shrunk box projection compresses the ratings, so the 1.31
+(fit on 2014-15 to 2020-21 game margins) stretches them back: one point of AvPM,
+summed over a team's minutes, is one point of margin.

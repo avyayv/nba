@@ -1,9 +1,9 @@
-"""``darko fit`` trains the model; ``darko update`` (or plain ``darko``) scores today;
-``darko publish`` scores today and rebuilds the website; ``darko backfill`` downloads
+"""``avpm fit`` trains the model; ``avpm update`` (or plain ``avpm``) scores today;
+``avpm publish`` scores today and rebuilds the website; ``avpm backfill`` downloads
 the seasons before 2020-21 from stats.nba.com (run it from a home connection).
 
-Nightly use is just ``uv run darko``: it downloads last night's games, re-projects
-every player and writes output/darko/latest.csv plus a dated copy.
+Nightly use is just ``uv run avpm``: it downloads last night's games, re-projects
+every player and writes output/avpm/latest.csv plus a dated copy.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ from nba.data.seasons import (
     parse_season,
     parser_version,
 )
-from nba.pipeline.darko import fit, fitted_on, update
+from nba.pipeline.avpm import fit, fitted_on, update
 from nba.web.build import build_site
 
-log = logging.getLogger("darko")
+log = logging.getLogger("avpm")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,7 +67,7 @@ def _run(args, client: NBAClient, db) -> int:
         return 0
 
     if not (model_dir / "model.json").exists():
-        log.error("no trained model in %s; run `darko fit` first", model_dir)
+        log.error("no trained model in %s; run `avpm fit` first", model_dir)
         return 1
     as_of = pd.Timestamp(args.as_of) if args.as_of else None
     ratings, cells, history = update(client, model_dir, as_of)
@@ -120,7 +120,7 @@ def _print_report(report: dict) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="darko", description="DARKO-style daily player projections and AvPM."
+        prog="avpm", description="Daily player projections and AvPM (Avyay Plus-Minus)."
     )
     p.add_argument(
         "command", nargs="?", choices=["update", "fit", "publish", "backfill"], default="update"
@@ -139,8 +139,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--min-games", type=int, default=5, help="games this season to be printed (default: 5)"
     )
-    p.add_argument("--model-dir", default="models/darko", help="(default: models/darko)")
-    p.add_argument("--out-dir", default="output/darko", help="(default: output/darko)")
+    p.add_argument("--model-dir", default="models/avpm", help="(default: models/avpm)")
+    p.add_argument("--out-dir", default="output/avpm", help="(default: output/avpm)")
     p.add_argument("--site-dir", default="output/site", help="publish: where to write the website")
     p.add_argument("--cache-dir", default="data/nba", help="raw NBA responses (default: data/nba)")
     p.add_argument(

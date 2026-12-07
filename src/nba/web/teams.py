@@ -32,7 +32,7 @@ from nba.data.games import coachs_decision
 RECENT_GAMES = 5
 TEAM_MINUTES = 240
 GAMES_PER_SEASON = 82
-WINS_PER_POINT = 2.7  # DARKO: each point of team rating is worth about 2.7 wins
+WINS_PER_POINT = 2.7  # each point of team rating is worth about 2.7 wins (DARKO's rule of thumb)
 LINEUPS = 12
 LINEUP_MIN_POSS = 20
 

@@ -13,7 +13,7 @@ stats.nba.com/stats/..., for seasons the CDN doesn't have (see ``legacy.py``):
     boxscoremiscv3           fouls drawn (tracked from 2005-06)
 
 stats.nba.com drops connections from most cloud servers, so older seasons are
-downloaded once from a home connection (``darko backfill``) and copied to the server.
+downloaded once from a home connection (``avpm backfill``) and copied to the server.
 
 The CDN sits behind Akamai Bot Manager, which refuses requests that don't carry the
 headers Chrome sends from www.nba.com, so this client sends that set. It is the same

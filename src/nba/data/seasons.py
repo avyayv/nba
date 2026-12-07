@@ -6,7 +6,7 @@ Two sources, one parser:
   * 2003-04 to 2019-20: stats.nba.com (``client.stats_game``), rebuilt into the live
     feed's shape by ``legacy.py``. stats.nba.com drops connections from most cloud
     servers, so these seasons are downloaded once from a home connection with
-    ``darko backfill`` and copied over; they never change.
+    ``avpm backfill`` and copied over; they never change.
 
 Game discovery:
   * the current season comes from the NBA's schedule (finished games only);

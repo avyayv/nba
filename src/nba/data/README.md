@@ -70,7 +70,7 @@ needs. They are rebuilt, and the game then gets the same checks as any other.
 - **Game ids:** past seasons are enumerated once and saved; the current season comes
   from the live schedule.
 - **Coverage:** regular seasons from 2003-04. 2020-21 on comes from the live feed,
-  earlier seasons from stats.nba.com (`darko backfill`).
+  earlier seasons from stats.nba.com (`avpm backfill`).
 
 ## clips.py
 

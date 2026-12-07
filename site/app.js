@@ -326,7 +326,7 @@ async function playerView(id, tab = "overview", query = "") {
   if (tab === "overview") {
     const weights = (label, total, box, onoff, w) => {
       const on = Math.round(w * 100);
-      return `<div><h3><span>${label}</span><span class="${tone(total)}">${sg(total)}</span></h3>
+      return `<div><h3><span>${label} <span class="dim" title="AvPM is the weighted mix below, times 1.31">×1.31</span></span><span class="${tone(total)}">${sg(total)}</span></h3>
         <div class="row"><span class="dim">ON/OFF</span><span class="bars" style="color:var(--onoff)">${blocks(w, 24)}</span><span>${on}%</span><span class="${tone(onoff)}">${sg(onoff)}</span></div>
         <div class="row"><span class="dim">BOX</span><span class="bars" style="color:var(--box)">${blocks(1 - w, 24)}</span><span>${100 - on}%</span><span class="${tone(box)}">${sg(box)}</span></div></div>`;
     };
@@ -848,7 +848,7 @@ async function methodView() {
   const rep = meta.report;
   const rows = Object.entries(rep.projection_rmse);
   const kept = { decay: "FADE", kalman: "KALMAN", linear: "MIX", gbdt: "BOOST" };
-  const darko = [
+  const lineage = [
     ["Each box stat projected on its own: per 100, per attempt, minutes per game", "16 rates: points, 2PA, 3PA, FTA, AST, TOV, OREB, DREB, STL, BLK, PF, PFD, 2P%, 3P%, FT%, minutes"],
     ["Exponential decay by days since each game, a rate per stat", "Decay filter; half-life and prior weight tuned per stat"],
     ["Modified Kalman filter that learns faster when uncertain and after a team change", "Kalman filter; uncertainty grows per idle day (the offseason) and jumps on a trade"],
@@ -856,12 +856,12 @@ async function methodView() {
     ["Gradient-boosted trees combine the two filters", "Decay, Kalman, a linear mix or GBDT, whichever wins a held-out season"],
     ["Box DPM from the projected box score", "Box AvPM: ridge of three-season RAPM on box rates"],
     ["On/off from play-by-play", "RAPM with a rating per season, tied to the player's other seasons"],
-    ["Blend by career possessions", "P/(P+10,000) offense, P/(P+6,000) defense"],
+    ["Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense", "On/off capped at 30% offense, 40% defense, reached after a few games; scaled by 1.31"],
   ];
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
   app.innerHTML = `${block("Method", `
       <p><b>AvPM</b> (Avyay Plus-Minus) is the points per 100 possessions a player is expected to add over an average player in his <i>next</i> game, offense plus defense. It's a forecast, not a season summary: it moves every night as games come in.</p>
-      <p>It is a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method. The design is his; any errors in the rebuild are this site's.</p>`)}
+      <p>It started as a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method, and has since moved away from it where tests on future games said to. The original design is his; any errors here are this site's.</p>`)}
   <div class="grid two">
     ${block("1 · Box Projections", `
       <p>Every player's next-game box score, one stat at a time. Each stat runs through two filters over his games in date order.</p>
@@ -871,11 +871,11 @@ async function methodView() {
     ${block("2 · Ratings", `
       <p><b>BOX</b> The projected box score turned into points with weights from a ridge regression of three-season RAPM on box rates, split into offense and defense.</p>
       <p><b>ON/OFF</b> RAPM: regression of points per 100 on the ten players on the floor, with a rating for each player in each of the last seven seasons. The prior keeps a season close to the one before it and anchors it to the player's career level, so the rating follows real change without chasing a noisy month. A player who hasn't played yet this season is projected from his last few.</p>
-      <p><b>AVPM</b> A blend weighted by career possessions <i>P</i>: P/(P+10,000) on/off on offense, P/(P+6,000) on defense. A rookie is mostly box score; a veteran is mostly on/off.</p>`)}
+      <p><b>AVPM</b> A blend of the two, then scaled by 1.31 so a point of AvPM is a point of game margin. On/off gets 0.3·P/(P+250) of the weight on offense and 0.4·P/(P+250) on defense, <i>P</i> being career possessions: none at a debut, its full share after a few games. DARKO moves a veteran almost all the way to on/off; capping it predicted future games better here.</p>`)}
   </div>
-  <section class="p"><h2>DARKO, Mapped ${info("How each piece of DARKO's published method is reproduced here.")}</h2><div class="scroll"><table class="t">
+  <section class="p"><h2>From DARKO ${info("Each piece of DARKO's published method, and what AvPM does instead.")}</h2><div class="scroll"><table class="t">
     <thead><tr><th class="l">DARKO</th><th class="l">AvPM</th></tr></thead>
-    <tbody>${darko.map(([a, b]) => `<tr><td class="l wrap">${a}</td><td class="l wrap w">${b}</td></tr>`).join("")}</tbody></table></div>
+    <tbody>${lineage.map(([a, b]) => `<tr><td class="l wrap">${a}</td><td class="l wrap w">${b}</td></tr>`).join("")}</tbody></table></div>
     <div class="help"><p class="dim">Not reproduced: rookie priors from age, draft slot and height; aging curves; rest, travel, opponent and seasonality adjustments. Newcomers start from the average debut line.</p></div></section>
   ${block("3 · Injuries &amp; Availability", `
       <p>Injury data is the NBA's own box-score code for every listed player who didn't play: injury, rest, G League, personal, or coach's decision. Nothing is scraped from news, and a gap in games alone is never read as an injury.</p>

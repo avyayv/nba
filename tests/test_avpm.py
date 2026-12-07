@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from nba.algorithms.avpm import FEATURE_NAMES, blend_avpm, box_features, fit_box_model
+from nba.algorithms.avpm import FEATURE_NAMES, SCALE, blend_avpm, box_features, fit_box_model
 from nba.algorithms.filters import build_panel, decay_filter, kalman_filter, stat_data
 from nba.algorithms.stats import STAT_BY_NAME, STATS
 
@@ -87,15 +87,17 @@ def test_box_model_recovers_a_linear_target():
     np.testing.assert_allclose(pred["box_d"], target["d_rapm"], atol=1e-6)
 
 
-def test_avpm_leans_on_on_off_as_career_possessions_grow():
+def test_avpm_gives_on_off_a_capped_share_as_career_possessions_grow():
     ids = pd.Index([1, 2, 3], name="player_id")
     box = pd.DataFrame({"box_o": [1.0, 1.0, 1.0], "box_d": [-1.0, -1.0, -1.0]}, index=ids)
     onoff = pd.DataFrame({"onoff_o": [4.0, 4.0], "onoff_d": [2.0, 2.0]}, index=ids[:2])
     career = pd.DataFrame({"poss_off": [5000.0, 1e9], "poss_def": [5000.0, 1e9]}, index=ids[:2])
     avpm = blend_avpm(box, onoff, career)
 
-    # DARKO's example: 5,000 career possessions -> 33% on/off on offense, 45% on defense.
-    assert avpm.loc[1, "w_o"] == pytest.approx(1 / 3)
-    assert avpm.loc[1, "w_d"] == pytest.approx(5 / 11)
-    assert avpm.loc[2, "o_avpm"] == pytest.approx(4.0, abs=1e-4)  # long career: on/off only
-    assert (avpm.loc[3, "o_avpm"], avpm.loc[3, "d_avpm"]) == (1.0, -1.0)  # no on/off yet: box only
+    # 5,000 career possessions: most of the way to the 30% / 40% caps.
+    assert avpm.loc[1, "w_o"] == pytest.approx(0.3 * 5000 / 5250)
+    assert avpm.loc[1, "w_d"] == pytest.approx(0.4 * 5000 / 5250)
+    # A long career stops at the cap: 30% on/off, 70% box, then scaled.
+    assert avpm.loc[2, "o_avpm"] == pytest.approx(SCALE * (0.3 * 4.0 + 0.7 * 1.0), abs=1e-4)
+    assert avpm.loc[3, "o_avpm"] == pytest.approx(SCALE * 1.0)  # no on/off yet: box only
+    assert avpm.loc[3, "d_avpm"] == pytest.approx(SCALE * -1.0)

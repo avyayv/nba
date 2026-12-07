@@ -5,7 +5,7 @@ import math
 import pandas as pd
 
 from nba.data.seasons import parse_legacy_game
-from nba.pipeline.darko import season_rates
+from nba.pipeline.avpm import season_rates
 
 HOME, AWAY = 1610612701, 1610612702
 

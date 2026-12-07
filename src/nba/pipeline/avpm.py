@@ -1,16 +1,16 @@
-"""DARKO end to end: ``fit`` trains the model, ``update`` scores every player for today.
+"""AvPM end to end: ``fit`` trains the model, ``update`` scores every player for today.
 
 ``fit`` (occasionally: offseason, or every few weeks)
   * tunes each stat's decay and Kalman filters and trains its blending GBDT,
     holding out one season to report how much each piece helps;
   * fits Box AvPM against RAPM.
-  It saves everything under ``models/darko/``.
+  It saves everything under ``models/avpm/``.
 
 ``update`` (nightly)
   * pulls any newly finished games from the NBA;
   * projects every box-score stat for every player as of today;
   * turns the projections into Box AvPM, recomputes on/off RAPM, blends them into AvPM;
-  * writes ``output/darko/latest.csv`` and a dated copy in ``output/darko/history/``.
+  * writes ``output/avpm/latest.csv`` and a dated copy in ``output/avpm/history/``.
 """
 
 from __future__ import annotations
