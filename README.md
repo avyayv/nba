@@ -4,7 +4,7 @@
 live play-by-play feed, plus RAPM, team ratings and a Film Room of recent video clips.
 Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in a CLI.
 
-- **AvPM:** a rebuild of DARKO's daily plus-minus (DPM). It projects each player's
+- **AvPM:** started as a rebuild of DARKO's daily plus-minus (DPM) and has since moved away from it where that predicted better. It projects each player's
   next-game box score and blends that with play-by-play impact.
 - **RAPM:** how many points per 100 possessions each player adds on offense and saves
   on defense, controlling for every teammate and opponent who shared the floor.
@@ -17,10 +17,10 @@ Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in
 src/nba/
   data/         collecting, cleaning, storing       client.py · games.py · seasons.py · store.py · clips.py
   algorithms/   all the math (start here)          stints → rapm → stats → filters → projections → avpm
-  pipeline/     the nightly run that wires them    darko.py · history.py
+  pipeline/     the nightly run that wires them    avpm.py · history.py
   api/          every read, as JSON                queries.py · server.py
   web/          pages and tables for the site      build.py · teams.py
-  cli/          the `nba`, `rapm` and `darko` commands
+  cli/          the `nba`, `rapm` and `avpm` commands
 site/           the front end (plain HTML/CSS/JS)
 deploy/         Docker, nginx and the midnight scheduler
 tests/
@@ -34,9 +34,9 @@ math end to end with the equations, and
 uv sync
 uv run rapm                                        # current season RAPM, through last night
 uv run rapm --season 2025-26 --years 3 --decay 0.6 # three seasons, older ones down-weighted
-uv run darko fit                                   # train the AvPM model (~7 min)
-uv run darko                                       # score everyone as of today (~10 s)
-uv run darko publish                               # ...and rebuild data/nba.duckdb and output/site
+uv run avpm fit                                    # train the AvPM model (~7 min)
+uv run avpm                                        # score everyone as of today (~10 s)
+uv run avpm publish                                # ...and rebuild data/nba.duckdb and output/site
 uv run nba serve                                   # site + /api on localhost:8080
 uv run nba --db data/nba.duckdb sql "SELECT name, avpm FROM players ORDER BY avpm DESC LIMIT 10"
 ```
@@ -112,7 +112,7 @@ stats.nba.com drops connections from cloud servers, so these seasons are downloa
 once from a home connection and copied to the server; they never change:
 
 ```bash
-uv run darko backfill --rate 3        # ~5 hours; safe to stop and rerun
+uv run avpm backfill --rate 3         # ~5 hours; safe to stop and rerun
 rsync -az data/nba/stats data/nba/seasons hetzner:$R/data/nba/   # then a publish there parses them
 ```
 
@@ -172,19 +172,20 @@ Either kind of refusal raises `BlockedError`:
 `--pool-under N` puts every player under N possessions on one shared "replacement"
 rating.
 
-## DARKO
+## AvPM
 
-`darko` is a rebuild of Kostya Medvedovsky's DARKO, following the method on
-[darko.app/about](https://www.darko.app/about). It projects every player's box score
+`avpm` started as a rebuild of Kostya Medvedovsky's DARKO, following the method on
+[darko.app/about](https://www.darko.app/about), and departs from it where tests on
+future games said to (the box/on-off blend and game-day minutes, below). It projects every player's box score
 for his next game and turns that into AvPM, a forecast of the points per 100
 possessions he adds.
 
 ```sh
-uv run darko fit      # train: tune every stat, fit Box AvPM, report accuracy (~7 min)
-uv run darko          # nightly: pull last night's games, re-score everyone (~10 s)
+uv run avpm fit       # train: tune every stat, fit Box AvPM, report accuracy (~7 min)
+uv run avpm           # nightly: pull last night's games, re-score everyone (~10 s)
 ```
 
-`darko` writes `output/darko/latest.csv` and a dated copy in `output/darko/history/`.
+`avpm` writes `output/avpm/latest.csv` and a dated copy in `output/avpm/history/`.
 Each has AvPM and its pieces for every player active in the last year, plus his
 projected box score. Run `fit` once now, then again every few weeks or each offseason.
 The nightly run only applies the saved model, so it is cheap to schedule.
@@ -209,7 +210,7 @@ How it maps to DARKO:
 | Gradient-boosted trees combine the two | Each stat tries decay alone, Kalman alone, a linear mix, and a GBDT, and keeps whichever predicts a held-out season best |
 | Box DPM from projected box score | Weighted ridge of 3-season RAPM on season box rates, applied to the projections |
 | On/off from play-by-play with no box prior | RAPM with a rating per season, each tied to the player's other seasons |
-| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm` |
+| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm`: on/off capped at 30% (offense) and 40% (defense), reached after a few games, then scaled by 1.31; this predicted future games better |
 
 Not reproduced:
 
@@ -259,14 +260,14 @@ snapshots, season RAPM, today's ratings, every player's AvPM by game, per-season
 team ratings, rotations and lineups, and the JSON pages the site serves. `nba schema`
 lists it all; `/api/sql` and `nba sql` query it (read-only, sandboxed, 10-second limit).
 
-Only `darko` writes it, once a night (plus the yearly refit). Each run works on a copy
+Only `avpm` writes it, once a night (plus the yearly refit). Each run works on a copy
 and swaps it in when it finishes, so the API never sees a half-built database and a
 failed night leaves the last good one. The Film Room's clip index, refreshed every 30
 minutes, is a separate SQLite file (`data/clips.sqlite3`).
 
 ## Website (nba.avyayv.com)
 
-`uv run darko publish` scores today's ratings, writes the site's pages into the
+`uv run avpm publish` scores today's ratings, writes the site's pages into the
 database and the front end to `output/site/`. The front end (`site/`) is plain HTML,
 CSS and JS over the pages at `/data/` (served from the database) and `/api`. It is styled
 like a market terminal: amber on black, every label in Title Case, keyboard driven (`/` to
@@ -317,9 +318,9 @@ RAPM, Method and API are linked from the footer.
   routed for `nba.avyayv.com`.
 - `api`: `nba serve`, the JSON API and pages, read from `data/nba.duckdb`. It also
   refreshes the Film Room from ESPN every 30 minutes into `data/clips.sqlite3`.
-- `worker`: this repo's image running `deploy/scheduler.py`. It runs `darko publish`
+- `worker`: this repo's image running `deploy/scheduler.py`. It runs `avpm publish`
   every night at 00:00 Pacific, retrying a failed night up to 4 times, 30 minutes
-  apart. Once a year, on October 1, it runs `darko fit` first. If that refit fails,
+  apart. Once a year, on October 1, it runs `avpm fit` first. If that refit fails,
   the night publishes with the old model and the refit is tried again the next night.
   Refitting once a year keeps a season's past ratings fixed. The raw NBA data, the
   database, the model and CSVs live in `data/`.
@@ -358,11 +359,11 @@ uv run pytest
   - Turns a hand-built raw box score and play-by-play into stints, including a
     possession split by a substitution between free throws.
   - Checks that games contradicting their box score are excluded.
-- `tests/test_darko.py`
+- `tests/test_avpm.py`
   - Checks that projections never see the game they predict.
   - Checks the decay and Kalman filters against closed-form answers.
   - Checks that Box AvPM recovers a known linear target.
-  - Checks DARKO's career-possession blend weights.
+  - Checks the capped career-possession blend weights and the scale.
 - `tests/test_api.py`
   - Checks that clip search filters intersect, page, hide expired clips and treat
     input literally, and that bad parameters are 400s and unknown things 404s.

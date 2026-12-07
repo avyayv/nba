@@ -15,7 +15,7 @@ from sklearn.linear_model import Ridge
 from nba.algorithms.avpm import blend_avpm, fit_box_model
 from nba.algorithms.stats import STATS, observations
 from nba.algorithms.stints import DEF_COLS, OFF_COLS
-from nba.pipeline.darko import league_averages, season_rates
+from nba.pipeline.avpm import league_averages, season_rates
 
 
 def snapshots(db, *, prior_penalties=(), variants=None):

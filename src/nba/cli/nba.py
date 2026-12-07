@@ -2,7 +2,7 @@
 
 Each command is one API call. It hits the public API (``--api``, default
 https://nba.avyayv.com) or, with ``--db data/nba.duckdb``, reads the database
-``darko publish`` builds, without any server. ``--json`` prints the raw response.
+``avpm publish`` builds, without any server. ``--json`` prints the raw response.
 
     nba players --team SAS          nba player wembanyama        nba movers
     nba teams                       nba team OKC                 nba rapm --season 2025-26

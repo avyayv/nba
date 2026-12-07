@@ -132,7 +132,8 @@ def method(s: Store) -> dict:
         "three-season RAPM.",
         "onoff": "On/Off AvPM: RAPM from play-by-play, a rating per season tied to the "
         "player's other seasons.",
-        "blend": "On/off weight = P/(P+10000) on offense and P/(P+6000) on defense, "
+        "blend": "AvPM = 1.31 * (w * on/off + (1 - w) * box), with on/off weight "
+        "w = 0.3 * P/(P+250) on offense and 0.4 * P/(P+250) on defense, "
         "P = career possessions on that side.",
         "projections": "Each of 16 box-score rates: an exponential-decay average and a Kalman "
         "filter, tuned on next-game error and blended by whichever wins on a held-out season.",

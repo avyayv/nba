@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from nba.pipeline.darko import fitted_on
+from nba.pipeline.avpm import fitted_on
 from nba.pipeline.live_rotation import publish
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -55,8 +55,8 @@ def needs_refit(today: dt.date) -> bool:
     return fitted is None or dt.date.fromisoformat(fitted) < last_refit_day(today)
 
 
-def darko(*args: str) -> bool:
-    cmd = ["darko", *args, *COMMON]
+def avpm(*args: str) -> bool:
+    cmd = ["avpm", *args, *COMMON]
     log.info("running %s", " ".join(cmd))
     return subprocess.run(cmd, check=False).returncode == 0
 
@@ -70,10 +70,10 @@ def rotation_snapshot():
 
 def nightly(today: dt.date) -> None:
     for attempt in range(1, RETRIES + 1):
-        if needs_refit(today) and not darko("fit"):
+        if needs_refit(today) and not avpm("fit"):
             log.warning("refit failed; publishing with the previous model if there is one")
         has_model = fitted_on(DATA / "models") is not None
-        if has_model and darko("publish", "--site-dir", str(SITE), "--top", "10"):
+        if has_model and avpm("publish", "--site-dir", str(SITE), "--top", "10"):
             rotation_snapshot()
             log.info("published for %s", today)
             return

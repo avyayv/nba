@@ -1,1 +1,1 @@
-"""Command-line entry points: `rapm` and `darko`."""
+"""Command-line entry points: `nba`, `rapm` and `avpm`."""
