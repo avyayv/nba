@@ -55,11 +55,11 @@ from nba.data.seasons import (
     load_seasons,
 )
 from nba.pipeline.history import compute_history
+from nba.web.build import ACTIVE_DAYS
 
 log = logging.getLogger(__name__)
 
 BOX_TARGET_MIN_POSS = 300  # player-seasons with fewer possessions don't train Box AvPM
-ACTIVE_DAYS = 365  # players listed by `update`: played within this many days
 
 
 @dataclass

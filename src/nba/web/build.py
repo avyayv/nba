@@ -10,6 +10,8 @@ teams/{season}.json    every team in a past season (e.g. teams/2015-16.json), as
 teams/{season}/{abbr}.json  one team's page in a past season
 rotations/{abbr}.json  who was on the floor when, every game this season
 rapm.json              season RAPM leaderboards
+on/{date}/...          any of the above (but rapm) as of a past night, built when asked
+                       (web/as_of.py)
 
 On disk: ``site/`` (the app) plus llms.txt, how agents can use the API and CLI.
 """
@@ -26,7 +28,6 @@ import pandas as pd
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
-from nba.api.server import llms_txt
 from nba.data import store
 from nba.data.games import season_of
 from nba.data.seasons import format_season
@@ -35,6 +36,7 @@ from nba.web.teams import build_rotations, build_teams
 STATIC_DIR = Path(__file__).resolve().parents[3] / "site"
 ROTATION_MINUTES = 12  # projected minutes to count as a rotation player for percentiles
 SPARK_GAMES = 40
+ACTIVE_DAYS = 365  # players listed (and given pages): played within this many days
 RAPM_MIN_POSS = 300
 RAPM_CACHE_VERSION = 1  # bump to refit cached seasons
 
@@ -166,6 +168,8 @@ def build_site(
         "model_fitted": model_fitted,
     }
     pages["meta.json"] = meta
+    from nba.api.server import llms_txt  # the server reads pages built here
+
     (tmp / "llms.txt").write_text(llms_txt())
 
     store.write_pages(db, pages)

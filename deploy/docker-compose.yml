@@ -32,7 +32,7 @@ services:
       - ./site:/site:ro
     networks:
       - traefik-network
-    mem_limit: 512m
+    mem_limit: 1g  # building a past night's pages (?date=) peaks around 550 MB
 
   worker:
     image: apm-avyayv-com-app  # built by the api service

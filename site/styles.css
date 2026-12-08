@@ -59,7 +59,13 @@ table { border-collapse: collapse; width: 100%; }
 .keys a:hover { background: #a82626; }
 .keys a[aria-current] { background: var(--amb); color: #000; }
 .keys a[aria-current] b { color: #000; }
-.thru { margin-left: auto; color: var(--dim); text-transform: uppercase; }
+/* The night the site shows. Amber once it's a past one, so it's never mistaken for today. */
+.asof { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--dim); text-transform: uppercase; }
+.asof input { background: #0f1a2e; border: 1px solid #2f4570; color: var(--w); padding: 0 6px; line-height: 20px; cursor: pointer; }
+.asof button { background: var(--key); border: 0; color: #fff; padding: 1px 10px; cursor: pointer; text-transform: uppercase; }
+.asof button:hover { background: #a82626; }
+.past .asof label { color: var(--amb); }
+.past .asof input { border-color: var(--amb); color: var(--amb); }
 main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24px; outline: none; display: grid; gap: 10px; align-content: start; width: 100%; flex: 1 0 auto; }
 /* Full width at the very bottom; its contents line up with the page's 1600px column. */
 .status { padding-left: max(12px, env(safe-area-inset-left), calc((100% - 1600px) / 2 + 12px)); padding-right: max(12px, env(safe-area-inset-right), calc((100% - 1600px) / 2 + 12px)); padding-top: 2px; padding-bottom: max(2px, env(safe-area-inset-bottom)); background: var(--amb); color: #000; font-weight: 600; text-transform: uppercase; }
@@ -151,7 +157,7 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
   .grid, .grid.pl, .grid.two { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .line kbd, .thru { display: none; }
+  .line kbd { display: none; }
   .quote .v { font-size: 38px; }
   .kv { grid-template-columns: minmax(0, 1fr); }
   .kv div:nth-child(odd) { border-right: 0; }
