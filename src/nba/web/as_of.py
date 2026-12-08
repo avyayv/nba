@@ -209,6 +209,7 @@ class Snapshot:
             s.name: row[f"proj_{s.name}"] for s in STATS
         }
         today |= {"date": pd.Timestamp(self.date), "is_today": True, "team": row["team"]}
+        today["return_stage"] = -1  # injury returns are shown for today only
         today["season"] = self.season
         series = pd.concat([series, pd.DataFrame([today])], ignore_index=True)
         pool = self._rotation_pool()
