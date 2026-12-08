@@ -43,7 +43,9 @@ uv run nba --db data/nba.duckdb sql "SELECT name, avpm FROM players ORDER BY avp
 
 ## For Agents: API And CLI
 
-Everything the site shows is one GET away, read-only, no key, CORS open. `GET /api`
+Everything the site shows is one GET away, read-only, no key, CORS open. Players, teams and
+rotations take `date=YYYY-MM-DD` to show how things stood on any past night (the site's
+date picker uses the same pages, built on request). `GET /api`
 lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guide.
 
 | Endpoint | Returns |
@@ -52,7 +54,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/players/{id or name}` | ratings, history, projected box score, game log |
 | `/api/players/{key}/clips` | that player's clips |
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
-| `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `season=2015-16` for a past season) |
+| `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `date=2016-01-15` for how things stood that night) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/games` | games on a date (`date`, default today): score, clock, win probability, Kalshi and Polymarket odds |
@@ -73,6 +75,7 @@ uv run nba player jokic
 uv run nba clips curry --kind Three-Pointers
 uv run nba team okc
 uv run nba team lal --minutes reaves:34   # what if he came back for 34 a night
+uv run nba teams --date 2016-01-15        # the league as it stood that night
 uv run nba rotation lal                   # last game's rotation chart, one column a minute
 uv run nba games                          # tonight: scores, win probability, market odds
 uv run nba game 0022600301                # box score, who's out, biggest swings

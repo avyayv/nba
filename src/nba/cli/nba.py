@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_API = os.environ.get("NBA_API", "https://nba.avyayv.com")
+AS_OF = "YYYY-MM-DD: as it stood that night (default: latest)"
 
 
 def sg(v, d: int = 2) -> str:
@@ -263,6 +264,7 @@ def _commands() -> dict:
         p.add_argument("--all", action="store_true", help="everyone, not just rotation players")
         p.add_argument("--sort", default="avpm")
         p.add_argument("--asc", action="store_true")
+        p.add_argument("--date", help=AS_OF)
         page(p)
 
     def clips_args(p):
@@ -305,6 +307,7 @@ def _commands() -> dict:
                     "order": "asc" if a.asc else None,
                     "limit": a.limit,
                     "offset": a.offset,
+                    "date": a.date,
                 },
             ),  # fmt: skip
             lambda d, a: (
@@ -333,17 +336,21 @@ def _commands() -> dict:
                 p.add_argument("key", help="id or name, e.g. wembanyama"),
                 p.add_argument("--games", type=int, default=10),
                 p.add_argument("--season", help="that season's whole game log, e.g. 2008-09"),
+                p.add_argument("--date", help=AS_OF),
             ),  # fmt: skip
             lambda a: (
                 f"/api/players/{urllib.parse.quote(a.key)}",
-                {"history": "false", "games": a.games, "season": a.season},
+                {"history": "false", "games": a.games, "season": a.season, "date": a.date},
             ),
             _show_player,
         ),
         "movers": (
             "biggest 30-day AvPM moves",
-            lambda p: p.add_argument("--limit", type=int, default=8),
-            lambda a: ("/api/movers", {"limit": a.limit}),
+            lambda p: (
+                p.add_argument("--limit", type=int, default=8),
+                p.add_argument("--date", help=AS_OF),
+            ),
+            lambda a: ("/api/movers", {"limit": a.limit, "date": a.date}),
             lambda d, a: (
                 "Risers\n"
                 + table(
@@ -381,8 +388,11 @@ def _commands() -> dict:
         ),
         "teams": (
             "team net ratings",
-            lambda p: p.add_argument("--season", help="a past season, e.g. 2015-16"),
-            lambda a: ("/api/teams", {"season": a.season}),
+            lambda p: (
+                p.add_argument("--season", help="a past season, e.g. 2015-16"),
+                p.add_argument("--date", help=AS_OF),
+            ),
+            lambda a: ("/api/teams", {"season": a.season, "date": a.date}),
             lambda d, a: _teams_text(d),
         ),
         "team": (
@@ -395,10 +405,11 @@ def _commands() -> dict:
                     "of the rotation rescales to 240",
                 ),
                 p.add_argument("--season", help="a past season, e.g. 2015-16"),
+                p.add_argument("--date", help=AS_OF),
             ),
             lambda a: (
                 f"/api/teams/{a.abbr.upper()}",
-                {"minutes": a.minutes, "season": a.season},
+                {"minutes": a.minutes, "season": a.season, "date": a.date},
             ),
             lambda d, a: _team_text(d),
         ),
@@ -408,8 +419,12 @@ def _commands() -> dict:
                 p.add_argument("abbr"),
                 p.add_argument("--game", help="date (YYYY-MM-DD) or game id; newest by default"),
                 p.add_argument("--usage", action="store_true", help="season minute-by-minute"),
+                p.add_argument("--date", help=AS_OF),
             ),
-            lambda a: (f"/api/teams/{a.abbr.upper()}/rotations", {"game": a.game}),
+            lambda a: (
+                f"/api/teams/{a.abbr.upper()}/rotations",
+                {"game": a.game, "date": a.date},
+            ),
             lambda d, a: _rotation_text(d, a.usage),
         ),
         "sql": (

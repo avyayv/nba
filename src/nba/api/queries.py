@@ -14,6 +14,7 @@ import json
 import math
 import re
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 import duckdb
@@ -21,6 +22,7 @@ import duckdb
 from nba.data import store
 from nba.data.clips import ClipCatalog, fold
 from nba.data.seasons import parse_season
+from nba.web.as_of import Snapshot, parse_date
 from nba.web.teams import what_if
 
 TEAM_NAMES = {
@@ -47,6 +49,7 @@ ROTATION_GAMES, ROTATION_MINUTES = 5, 15  # the site's "rotation player" cut
 PLAYER_SORTS = ("avpm", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team")
 RAPM_SORTS = ("rapm", "o", "d", "poss", "name", "team")
 MAX_ROWS = 1000
+SNAPSHOTS = 4  # past dates whose pages are kept
 
 
 class NotFound(LookupError):
@@ -66,9 +69,62 @@ class Store:
     clips: ClipCatalog
     live: object = None  # nba.api.live.Live, when serving live games
     _cache: dict = field(default_factory=dict)
+    _snapshots: OrderedDict = field(default_factory=OrderedDict)
+    _snapshot_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def on(self, date: str) -> str:
+        """Where the pages for the night of ``date`` live: "" for the latest build (also
+        for any later date), else "on/<date>/". "" for no date."""
+        if not date:
+            return ""
+        date = parse_date(date)
+        try:
+            through = self.load("meta.json").get("through")
+        except NotFound:
+            through = None
+        return "" if through and date >= through else f"on/{date}/"
+
+    def snapshot(self, date: str) -> Snapshot:
+        """The pages as of the night of ``date`` (see ``nba.web.as_of``)."""
+        key = (parse_date(date), self.db.version)
+        with self._snapshot_lock:
+            if key in self._snapshots:
+                self._snapshots.move_to_end(key)
+                return self._snapshots[key]
+            try:
+                snap = Snapshot(self.db.cursor(), key[0])
+            except LookupError as e:
+                raise NotFound(str(e)) from None
+            self._snapshots[key] = snap
+            while len(self._snapshots) > SNAPSHOTS:
+                self._snapshots.popitem(last=False)
+            return snap
+
+    def _dated(self, name: str):
+        """A page under on/<date>/ (None if it isn't one): today's if the date is the
+        latest night or later, else built from the database."""
+        m = re.fullmatch(r"on/([^/]+)/(.+)", name)
+        if not m:
+            return None
+        try:
+            prefix = self.on(m[1])
+        except ValueError as e:
+            raise NotFound(str(e)) from None
+        if not prefix:
+            return ("latest", m[2])
+        value = self.snapshot(m[1]).page(m[2])
+        if value is None:
+            raise NotFound(f"{m[2]} isn't available as of {m[1]}")
+        return ("value", value)
 
     def page_gz(self, name: str) -> bytes:
         """One page, gzipped JSON."""
+        dated = self._dated(name)
+        if dated:
+            kind, value = dated
+            if kind == "latest":
+                return self.page_gz(value)
+            return gzip.compress(json.dumps(value, ensure_ascii=False).encode(), 6)
         try:
             body = store.page_bytes(self.db.cursor(), name)
         except (LookupError, duckdb.CatalogException):
@@ -78,6 +134,10 @@ class Store:
         return body
 
     def load(self, name: str):
+        dated = self._dated(name)
+        if dated:  # kept by its snapshot, not here
+            kind, value = dated
+            return self.load(value) if kind == "latest" else value
         key = (name, self.db.version)
         hit = self._cache.get(name)
         if hit and hit[0] == key:
@@ -163,11 +223,13 @@ def players(
     order: str = "desc",
     limit: int = 50,
     offset: int = 0,
+    date: str = "",
 ) -> dict:
-    """The leaderboard. ``scope`` is rotation (5+ games, 15+ projected minutes) or all."""
+    """The leaderboard. ``scope`` is rotation (5+ games, 15+ projected minutes) or all.
+    ``date``: as of that night."""
     if scope not in ("rotation", "all"):
         raise ValueError("scope must be rotation or all")
-    everyone = s.load("players.json")
+    everyone = s.load(f"{s.on(date)}players.json")
     rank = _ranks(everyone)
     rows = [
         {"rank": rank.get(p["id"]), **{k: v for k, v in p.items() if k != "spark"}}
@@ -179,12 +241,12 @@ def players(
     return _page(_sort(rows, sort, order, PLAYER_SORTS), limit, offset)
 
 
-def resolve_player(s: Store, key: str) -> int:
-    """A player id from an id or (part of) a name."""
+def resolve_player(s: Store, key: str, date: str = "") -> int:
+    """A player id from an id or (part of) a name (among players active then)."""
     if str(key).isdigit():
         return int(key)
     want = fold(str(key).replace("-", " ").strip())
-    everyone = s.load("players.json")
+    everyone = s.load(f"{s.on(date)}players.json")
     exact = [p for p in everyone if fold(p["name"]) == want]
     hits = exact or [p for p in everyone if want in fold(p["name"])]
     if len(hits) == 1:
@@ -193,19 +255,25 @@ def resolve_player(s: Store, key: str) -> int:
     raise NotFound(f"no single player matches {key!r}", matches)
 
 
-def player(s: Store, key: str, history: bool = True, games: int = 25, season: str = "") -> dict:
-    """``games`` most recent games, or with ``season`` ("2008-09") that whole season's."""
-    pid = resolve_player(s, key)
+def player(
+    s: Store, key: str, history: bool = True, games: int = 25, season: str = "", date: str = ""
+) -> dict:
+    """``games`` most recent games, or with ``season`` ("2008-09") that whole season's.
+    ``date``: as of that night (any player who had played by then)."""
+    on = s.on(date)
+    pid = resolve_player(s, key, date)
     try:
-        p = s.load(f"players/{pid}.json")
+        p = s.load(f"{on}players/{pid}.json")
     except NotFound:
         raise NotFound(
-            f"no player {pid}; only players active in the last year have pages"
-        ) from None
-    row = next((x for x in s.load("players.json") if x["id"] == pid), {})
+            f"no player {pid} by {date}" if on
+            else f"no player {pid}; only players active in the last year have pages"
+        ) from None  # fmt: skip
+    everyone = s.load(f"{on}players.json")
+    row = next((x for x in everyone if x["id"] == pid), {})
     out = {
         **{k: p[k] for k in ("id", "name", "team")},
-        "rank": _ranks(s.load("players.json")).get(pid),
+        "rank": _ranks(everyone).get(pid),
         "now": p["now"],
         "d30": row.get("d30"),
         "last": row.get("last"),
@@ -225,9 +293,9 @@ def _games(log: list[dict], games: int, season: str) -> list[dict]:
     return [g for g in log if g.get("season") == end_year]
 
 
-def movers(s: Store, limit: int = 10) -> dict:
-    """Biggest 30-day AvPM changes among rotation players."""
-    everyone = s.load("players.json")
+def movers(s: Store, limit: int = 10, date: str = "") -> dict:
+    """Biggest 30-day AvPM changes among rotation players (``date``: the 30 days to then)."""
+    everyone = s.load(f"{s.on(date)}players.json")
     rank = _ranks(everyone)
     pool = [p for p in everyone if p["id"] in rank and p.get("d30") is not None]
     pool.sort(key=lambda p: -p["d30"])
@@ -236,9 +304,9 @@ def movers(s: Store, limit: int = 10) -> dict:
     return {"up": pick(pool[:n]), "down": pick(pool[::-1][:n])}
 
 
-def distribution(s: Store) -> dict:
+def distribution(s: Store, date: str = "") -> dict:
     """Rotation players per whole point of AvPM (≤−5 and ≥+9 are open-ended)."""
-    everyone = s.load("players.json")
+    everyone = s.load(f"{s.on(date)}players.json")
     rank = _ranks(everyone)
     bins: dict[int, int] = {b: 0 for b in range(-5, 10)}
     for p in everyone:
@@ -257,15 +325,20 @@ def team_name(abbr: str, season: str = "") -> str:
     return TEAM_NAMES.get(abbr) or OLD_TEAM_NAMES.get(abbr, abbr)
 
 
-def _team_season(s: Store, season: str) -> tuple[str, list[str], str]:
+def _team_season(s: Store, season: str, date: str = "") -> tuple[str, list[str], str]:
     """(the season, every season with team ratings, the path its team pages sit under).
-    Past seasons' teams are rated as they played over the whole season."""
+    Past seasons' teams are rated as they played over the whole season; a ``date``'s as
+    they stood that night."""
     try:
         meta = s.load("meta.json")
     except NotFound:
         meta = {}
     current = meta.get("season", "")
     known = meta.get("team_seasons") or [current]
+    if date and season:
+        raise ValueError("give a season or a date, not both")
+    if on := s.on(date):
+        return s.snapshot(date).label, known, f"{on}teams"
     if not season or season == current:
         return current, known, "teams"
     if season not in known:
@@ -273,25 +346,26 @@ def _team_season(s: Store, season: str) -> tuple[str, list[str], str]:
     return season, known, f"teams/{season}"
 
 
-def teams(s: Store, season: str = "") -> dict:
-    label, known, base = _team_season(s, season)
+def teams(s: Store, season: str = "", date: str = "") -> dict:
+    label, known, base = _team_season(s, season, date)
     rows = [
         {"rank": i + 1, "team": t["team"], "name": team_name(t["team"], label),
          **{k: t.get(k) for k in TEAM_FIELDS}}
         for i, t in enumerate(s.load(f"{base}.json"))
     ]  # fmt: skip
-    return {"season": label, "seasons": known, "rows": rows}
+    return {"season": label, **({"date": date} if date else {}), "seasons": known, "rows": rows}
 
 
-def team(s: Store, abbr: str, minutes: str = "", season: str = "") -> dict:
+def team(s: Store, abbr: str, minutes: str = "", season: str = "", date: str = "") -> dict:
     """The team's full page (rotation, lineups, on/off, four factors, games), or for a
     site built before team pages existed, its summary row. ``season``: a past season
     (e.g. 2015-16), its players weighted by their minutes over the whole season.
+    ``date``: as the team stood that night.
 
     ``minutes`` ("reaves:34,looney:0", players by id or name) adds ``what_if``: the
     rating with those minutes set and the rest of the rotation rescaled to 240."""
     abbr = abbr.upper()
-    label, _, base = _team_season(s, season)
+    label, _, base = _team_season(s, season, date)
     all_teams = s.load(f"{base}.json")
     for i, t in enumerate(all_teams):
         if t["team"] == abbr:
@@ -309,12 +383,13 @@ def team(s: Store, abbr: str, minutes: str = "", season: str = "") -> dict:
     raise NotFound(f"no team {abbr!r}", sorted(t["team"] for t in all_teams))
 
 
-def team_rotations(s: Store, abbr: str, game: str = "") -> dict:
+def team_rotations(s: Store, abbr: str, game: str = "", date: str = "") -> dict:
     """``usage`` (each player's share of games on the floor, minute by minute) and one
-    game's rotation chart: ``game`` is a game id or date (YYYY-MM-DD), newest by default."""
+    game's rotation chart: ``game`` is a game id or date (YYYY-MM-DD), newest by default.
+    ``date``: only the games through that night."""
     abbr = abbr.upper()
     try:
-        data = s.load(f"rotations/{abbr}.json")
+        data = s.load(f"{s.on(date)}rotations/{abbr}.json")
     except NotFound:
         raise NotFound(f"no rotations for {abbr!r}", sorted(TEAM_NAMES)) from None
     games = data["games"]

@@ -53,6 +53,7 @@ class Endpoint:
 
 
 PAGE = (("limit", "rows to return"), ("offset", "rows to skip"))
+DATE = ("date", "YYYY-MM-DD: as it stood that night, games that day included (default: latest)")
 ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("/api", "This index: every endpoint and its parameters.", lambda s: index()),
     Endpoint("/api/health", "Liveness, data freshness and clip count.", lambda s: health(s)),
@@ -69,6 +70,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
             ("sort", "|".join(Q.PLAYER_SORTS)),
             ("order", "desc (default) or asc"),
             *PAGE,
+            DATE,
         ),
     ),
     Endpoint(
@@ -79,13 +81,17 @@ ENDPOINTS: tuple[Endpoint, ...] = (
             ("history", "include the per-game history (default true)"),
             ("games", "game-log rows (default 25)"),
             ("season", "a whole season's game log instead, e.g. 2008-09"),
+            DATE,
         ),
     ),
     Endpoint("/api/players/{key}/clips", "Video clips of a player.", Q.player_clips, PAGE),
     Endpoint(
-        "/api/movers", "Biggest 30-day AvPM risers and fallers.", Q.movers, (("limit", "per side"),)
+        "/api/movers",
+        "Biggest 30-day AvPM risers and fallers.",
+        Q.movers,
+        (("limit", "per side"), DATE),
     ),
-    Endpoint("/api/distribution", "Rotation players per point of AvPM.", Q.distribution),
+    Endpoint("/api/distribution", "Rotation players per point of AvPM.", Q.distribution, (DATE,)),
     Endpoint(
         "/api/teams",
         "Team ratings (roster AvPM weighted by recent minutes), records, projections.",
@@ -96,6 +102,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
                 "a past season, e.g. 2015-16: AvPM at season's end, weighted by "
                 "minutes over the season (default: this season)",
             ),
+            DATE,
         ),
     ),
     Endpoint(
@@ -106,6 +113,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         (
             ("minutes", "what-if: player:minutes pairs by id or name, e.g. reaves:34,looney:0"),
             ("season", "a past season, e.g. 2015-16 (default: this season)"),
+            DATE,
         ),
     ),
     Endpoint(
@@ -113,7 +121,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "Who was on the floor when: one game's stints per player, and each player's "
         "minute-by-minute share of games on the floor this season.",
         Q.team_rotations,
-        (("game", "game id or date (YYYY-MM-DD); newest by default"),),
+        (("game", "game id or date (YYYY-MM-DD); newest by default"), DATE),
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
     Endpoint(
