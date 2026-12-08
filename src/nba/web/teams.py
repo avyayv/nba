@@ -207,10 +207,10 @@ def _rotation(
     joined = mine.groupby("player_id")["game_date"].min().to_dict()
     # Plain dicts: this runs for every player and game, and pandas lookups are slow.
     played = mine[mine["minutes"].notna()]
-    minutes = dict(
-        zip(zip(played["player_id"], played["game_id"]), played["minutes"].astype(float))
-    )
-    starts = dict(zip(zip(mine["player_id"], mine["game_id"]), mine["starter"].fillna(False)))
+    pg = list(zip(played["player_id"], played["game_id"], strict=True))
+    minutes = dict(zip(pg, played["minutes"].astype(float), strict=True))
+    keys = zip(mine["player_id"], mine["game_id"], strict=True)
+    starts = dict(zip(keys, mine["starter"].fillna(False), strict=True))
     per_game = played.groupby("player_id")["minutes"].agg(["sum", "mean", "count"])
     # Coach's-decision DNPs; without DNP data, every game not played counts as missed.
     benched = set()
