@@ -202,10 +202,16 @@ def _rotation(
     mine = box[box["team"] == team]
     dates = mine.groupby("game_id")["game_date"].first().sort_values()
     games = list(dates.index)
+    date_of = dates.to_dict()
     window = games[-RECENT_GAMES:]
-    joined = mine.groupby("player_id")["game_date"].min()
-    minutes = mine.pivot_table(index="player_id", columns="game_id", values="minutes")
-    starts = mine.pivot_table(index="player_id", columns="game_id", values="starter")
+    joined = mine.groupby("player_id")["game_date"].min().to_dict()
+    # Plain dicts: this runs for every player and game, and pandas lookups are slow.
+    played = mine[mine["minutes"].notna()]
+    minutes = dict(
+        zip(zip(played["player_id"], played["game_id"]), played["minutes"].astype(float))
+    )
+    starts = dict(zip(zip(mine["player_id"], mine["game_id"]), mine["starter"].fillna(False)))
+    per_game = played.groupby("player_id")["minutes"].agg(["sum", "mean", "count"])
     # Coach's-decision DNPs; without DNP data, every game not played counts as missed.
     benched = set()
     if dnps is not None and len(dnps):
@@ -214,24 +220,24 @@ def _rotation(
 
     rows = []
     for pid in roster.index:
-        since = [g for g in games if dates[g] >= joined.get(pid, "9999")]
-        available = [g for g in since if _get(minutes, pid, g) is not None or (g, pid) in benched]
+        since = [g for g in games if date_of[g] >= joined.get(pid, "9999")]
+        available = [g for g in since if (pid, g) in minutes or (g, pid) in benched]
         last = available[-RECENT_GAMES:]
-        base = sum(_get(minutes, pid, g) or 0.0 for g in last) / len(last) if last else 0.0
+        base = sum(minutes.get((pid, g), 0.0) for g in last) / len(last) if last else 0.0
         recent = base if available and available[-1] == games[-1] else 0.0
+        total, mpg, gp = per_game.loc[pid] if pid in per_game.index else (0.0, 0.0, 0)
         if whole_season:
-            total = float(minutes.loc[pid].sum()) if pid in minutes.index else 0.0
-            base = recent = total / len(games)
+            base = recent = float(total) / len(games)
         since = [g for g in window if g in since]
         rows.append(
             {
                 "player_id": pid,
                 "base": base,
                 "recent": recent,
-                "last_minutes": [_get(minutes, pid, g) for g in window],
-                "starts": int(sum(bool(_get(starts, pid, g)) for g in since)),
-                "season_mpg": float(minutes.loc[pid].mean()) if pid in minutes.index else 0.0,
-                "season_gp": int(minutes.loc[pid].notna().sum()) if pid in minutes.index else 0,
+                "last_minutes": [minutes.get((pid, g)) for g in window],
+                "starts": int(sum(bool(starts.get((pid, g))) for g in since)),
+                "season_mpg": float(mpg),
+                "season_gp": int(gp),
             }
         )
     out = roster.join(pd.DataFrame(rows).set_index("player_id"))
@@ -242,13 +248,6 @@ def _rotation(
         share = fill_minutes(playing.to_dict())
     out["share"] = pd.Series(share, dtype=float).reindex(out.index).fillna(0.0)
     return out.sort_values(["share", "avpm"], ascending=False)
-
-
-def _get(table: pd.DataFrame, pid, game_id) -> float | None:
-    if pid not in table.index or game_id not in table.columns:
-        return None
-    v = table.at[pid, game_id]
-    return None if pd.isna(v) else float(v)
 
 
 def _rotation_rows(rotation: pd.DataFrame, stints: pd.DataFrame, team: str) -> list[dict]:
