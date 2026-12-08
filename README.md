@@ -213,7 +213,7 @@ How it maps to DARKO:
 | Gradient-boosted trees combine the two | Each stat tries decay alone, Kalman alone, a linear mix, and a GBDT, and keeps whichever predicts a held-out season best |
 | Box DPM from projected box score | Weighted ridge of 3-season RAPM on season box rates, applied to the projections |
 | On/off from play-by-play with no box prior | RAPM with a rating per season, each tied to the player's other seasons |
-| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm`: on/off capped at 30% (offense) and 40% (defense), reached after a few games, then scaled by 1.31; this predicted future games better |
+| Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense | `blend_avpm`: 0.8·P/(P+2,500) offense, 0.8·P/(P+250) defense, so the box score always keeps a fifth; this predicted future games better |
 
 Not reproduced:
 

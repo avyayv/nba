@@ -131,18 +131,18 @@ is projected from his earlier ones.
 **The blend.** With `P` the player's career possessions on that side of the ball:
 
 ```
-w_off = 0.3 · P / (P + 250)      w_def = 0.4 · P / (P + 250)
+w_off = 0.8 · P / (P + 2,500)      w_def = 0.8 · P / (P + 250)
 
-AvPM_off = 1.31 · (w_off · OnOff_off + (1 − w_off) · Box_off)
-AvPM_def = 1.31 · (w_def · OnOff_def + (1 − w_def) · Box_def)
+AvPM_off = w_off · OnOff_off + (1 − w_off) · Box_off
+AvPM_def = w_def · OnOff_def + (1 − w_def) · Box_def
 AvPM     = AvPM_off + AvPM_def
 ```
 
-A debut is all box score. After a few games on/off gets its full share, at most 30% on
-offense and 40% on defense, so the box score carries most of the weight for everyone.
-DARKO's weights, P/(P+10,000) and P/(P+6,000), go almost all on/off for a veteran; the
-capped weights predicted future stints better. They were tuned on 2014-15 to 2020-21
-with a box model refit each season on earlier seasons only, and tested on 2021-22 to
-2026-27. Leaning on the shrunk box projection compresses the ratings, so the 1.31
-(fit on 2014-15 to 2020-21 game margins) stretches them back: one point of AvPM,
-summed over a team's minutes, is one point of margin.
+A debut is all box score. On offense on/off grows over a player's first couple of
+seasons; on defense it gets its share within a few games. Either way it stops at 80%, so
+the box score keeps a fifth of the weight even for a long career. The constants were
+tuned on 2014-15 to 2020-21 game margins, with a box model refit each season on earlier
+seasons only, and tested on 2021-22 to 2026-27, where they beat DARKO's P/(P+10,000) and
+P/(P+6,000) and the 30%/40% caps used briefly before. A point of AvPM summed over a
+team's minutes is about a point of margin. A heavier penalty on defensive on/off was
+tested too and predicted worse.
