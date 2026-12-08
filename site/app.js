@@ -887,7 +887,7 @@ async function methodView() {
   <div class="grid two">
     ${block("4 · Teams &amp; Games", `
       <p><b>TEAMS</b> Player AvPM × minutes, fitted to 240 a game (each player gives or takes in proportion to m × (48 − m), so stars move less than the bench), centred on the average team. 1 point ≈ 2.7 wins over a season. Past seasons rate each team as it played: AvPM after the season's last game × each player's share of the team's minutes that season.</p>
-      <p><b>WIN %</b> Φ((margin + drift·r) / (20.3·√r)), r the share of 48 minutes left, drift = 3.78 + 2.02 × rating edge with tonight's actives. Fitted 2015-16 to 2024-25; Brier 0.145 on 2025-26.</p>
+      <p><b>WIN %</b> Φ((margin + drift·r) / (20.3·√r)), r the share of 48 minutes left, drift = 3.73 + 2.14 × rating edge with tonight's actives. Fitted 2015-16 to 2024-25; Brier 0.144 on 2025-26.</p>
       <p><b>LIVE</b> Before the last five minutes of regulation, eligible games switch to a rotation model: projected minutes, availability, fouls, possession, score and clock.</p>
       <p><b>MARKETS</b> Kalshi and Polymarket prices are shown alongside for comparison, never as inputs.</p>`)}
     ${block("5 · Data &amp; Schedule", `
