@@ -241,11 +241,11 @@ that season.
 ### Win probability
 
 During a game, the home team's chance is `Phi((margin + drift * r) / (20.3 * sqrt(r)))`,
-where `r` is the share of 48 minutes left and `drift = 3.78 + 2.02 * (home rating - away
+where `r` is the share of 48 minutes left and `drift = 3.73 + 2.14 * (home rating - away
 rating)`. Each rating is the team rating above with tonight's inactive rotation players
 given no minutes, so a star sitting out moves the line before tip-off. The constants are
 fitted by maximum likelihood on every 20-second snapshot of 2015-16 to 2024-25. On
-2025-26, which the fit never saw, the Brier score is 0.145 and every probability decile
+2025-26, which the fit never saw, the Brier score is 0.144 and every probability decile
 is within about 2 points of how often those teams won (0.169 without the ratings). The
 spread is wider than final margins alone suggest because leads shrink. Refit and check
 with `uv run --with scipy python -m nba.algorithms.winprob`

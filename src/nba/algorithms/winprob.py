@@ -12,10 +12,10 @@ by expected minutes (the team-page rating, with players who are out given no min
 
 The constants are fitted by maximum likelihood on every 20-second snapshot of 2015-16
 to 2024-25 (``fit``), using each team's ratings going into the game for the players who
-played. Checked on 2025-26, which the fit never saw: Brier score 0.145, and each
-probability decile within about 2 points of how often those teams won. On 2026-27's first
-280 games the Brier score is also 0.145, though home teams have won about 5 points less
-often than forecast (home advantage is running low this season). Without the AvPM term
+played. Refit after the capped on/off blend (December 2026). Checked on 2025-26, which the
+fit never saw: Brier score 0.144, and each probability decile within about 2 points of how
+often those teams won. On 2026-27's first 335 games the Brier score is 0.152: home teams
+have won less often than forecast (home advantage is running low this season). Without the AvPM term
 the Brier score is 0.169.
 
 ``SIGMA`` is larger than the spread of final margins (about 13 points) because leads
@@ -29,9 +29,9 @@ from __future__ import annotations
 
 import math
 
-SIGMA = 20.32
-HCA = 3.78
-SLOPE = 2.024
+SIGMA = 20.29
+HCA = 3.73
+SLOPE = 2.140
 # Final margin = MARGIN_HCA + MARGIN_SLOPE * diff (least squares, same seasons; residual
 # SD 13.2). Used only to show an expected margin, comparable with a betting spread.
 MARGIN_HCA = 2.05
