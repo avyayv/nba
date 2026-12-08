@@ -332,7 +332,7 @@ async function playerView(id, tab = "overview", query = "") {
   if (tab === "overview") {
     const weights = (label, total, box, onoff, w) => {
       const on = Math.round(w * 100);
-      return `<div><h3><span>${label} <span class="dim" title="AvPM is the weighted mix below, times 1.31">×1.31</span></span><span class="${tone(total)}">${sg(total)}</span></h3>
+      return `<div><h3><span>${label}</span><span class="${tone(total)}">${sg(total)}</span></h3>
         <div class="row"><span class="dim">ON/OFF</span><span class="bars" style="color:var(--onoff)">${blocks(w, 24)}</span><span>${on}%</span><span class="${tone(onoff)}">${sg(onoff)}</span></div>
         <div class="row"><span class="dim">BOX</span><span class="bars" style="color:var(--box)">${blocks(1 - w, 24)}</span><span>${100 - on}%</span><span class="${tone(box)}">${sg(box)}</span></div></div>`;
     };
@@ -842,7 +842,7 @@ async function methodView() {
     ["Gradient-boosted trees combine the two filters", "Decay, Kalman, a linear mix or GBDT, whichever wins a held-out season"],
     ["Box DPM from the projected box score", "Box AvPM: ridge of three-season RAPM on box rates"],
     ["On/off from play-by-play", "RAPM with a rating per season, tied to the player's other seasons"],
-    ["Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense", "On/off capped at 30% offense, 40% defense, reached after a few games; scaled by 1.31"],
+    ["Blend by career possessions: P/(P+10,000) offense, P/(P+6,000) defense", "0.8·P/(P+2,500) offense, 0.8·P/(P+250) defense: the box score always keeps a fifth"],
   ];
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
   app.innerHTML = `${block("Method", `
@@ -857,7 +857,7 @@ async function methodView() {
     ${block("2 · Ratings", `
       <p><b>BOX</b> The projected box score turned into points with weights from a ridge regression of three-season RAPM on box rates, split into offense and defense.</p>
       <p><b>ON/OFF</b> RAPM: regression of points per 100 on the ten players on the floor, with a rating for each player in each of the last seven seasons. The prior keeps a season close to the one before it and anchors it to the player's career level, so the rating follows real change without chasing a noisy month. A player who hasn't played yet this season is projected from his last few.</p>
-      <p><b>AVPM</b> A blend of the two, then scaled by 1.31 so a point of AvPM is a point of game margin. On/off gets 0.3·P/(P+250) of the weight on offense and 0.4·P/(P+250) on defense, <i>P</i> being career possessions: none at a debut, its full share after a few games. DARKO moves a veteran almost all the way to on/off; capping it predicted future games better here.</p>`)}
+      <p><b>AVPM</b> A blend of the two. On/off gets 0.8·P/(P+2,500) of the weight on offense and 0.8·P/(P+250) on defense, <i>P</i> being career possessions: none at a debut, and never more than 80%, so the box score always keeps a fifth. DARKO moves a veteran all the way to on/off; stopping at 80% predicted future games better here.</p>`)}
   </div>
   <section class="p"><h2>From DARKO ${info("Each piece of DARKO's published method, and what AvPM does instead.")}</h2><div class="scroll"><table class="t">
     <thead><tr><th class="l">DARKO</th><th class="l">AvPM</th></tr></thead>

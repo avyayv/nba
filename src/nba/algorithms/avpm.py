@@ -9,16 +9,19 @@ On/off AvPM is RAPM from play-by-play alone (no box-score prior), with a rating 
 season that the prior ties to the player's other seasons (``season_rapm.py``), so it
 tracks current form without forgetting his history.
 
-AvPM = SCALE * (w * on/off + (1 - w) * box), with w = W_MAX * P / (P + 250), P being
-the player's career possessions on that side. W_MAX is 0.3 on offense and 0.4 on
-defense, so even a long career keeps most of its weight on the box score.
+AvPM = w * on/off + (1 - w) * box on each side, with w = 0.8 * P / (P + K), P being
+the player's career possessions on that side: K = 2,500 on offense, 250 on defense.
+So on/off never takes more than 80%: the box score keeps a fifth of the weight even for
+a long career. On offense on/off grows over the first couple of seasons; on defense it
+reaches its share within a few games.
 
-DARKO's own weights, P / (P + 10,000) and P / (P + 6,000), go to all on/off for a
-veteran. Tuned on 2014-15 to 2020-21 stints with a box model refit each season on
-earlier seasons only, the capped weights predicted 2021-22 to 2026-27 better (+0.027
-points of stint R^2, 95% CI 0.013 to 0.041). Leaning on the shrunk box projection
-compresses the ratings, so SCALE (fit on 2014-15 to 2020-21 game margins) stretches
-them back: one point of AvPM summed over a team's minutes is one point of margin.
+The constants were tuned on 2014-15 to 2020-21 game margins, with a box model refit
+each season on earlier seasons only, and tested on 2021-22 to 2026-27: game-margin MSE
+1.5 lower than the 30%/40% caps they replace (95% CI 0.7 to 2.4) and 2.2 lower than
+DARKO's P / (P + 10,000) and P / (P + 6,000) (1.7 to 2.7). At these weights one point of
+AvPM summed over a team's minutes is about one point of margin, so no extra scale is
+needed. A heavier penalty on defensive on/off was tested too (1.5x to 5x) and predicted
+worse at every strength.
 """
 
 from __future__ import annotations
@@ -30,10 +33,9 @@ import pandas as pd
 
 from nba.algorithms.season_rapm import SeasonPrior
 
-ONOFF_K = 250  # career possessions at which on/off reaches half its maximum weight
-ONOFF_MAX_OFFENSE = 0.3
-ONOFF_MAX_DEFENSE = 0.4
-SCALE = 1.31
+ONOFF_MAX = 0.8  # on/off's largest share of the blend, on either side
+ONOFF_K_OFFENSE = 2_500  # career possessions at which on/off reaches half its share
+ONOFF_K_DEFENSE = 250
 ONOFF_PRIOR = SeasonPrior()
 
 _COUNTING = ("fg2a", "fg3a", "fta", "ast", "tov", "oreb", "dreb", "stl", "blk", "pf", "pfd")
@@ -113,9 +115,9 @@ def blend_avpm(box: pd.DataFrame, onoff: pd.DataFrame, career: pd.DataFrame) -> 
     out = box.join(onoff, how="left").join(career, how="left")
     out[["onoff_o", "onoff_d"]] = out[["onoff_o", "onoff_d"]].fillna(0.0)
     out[["poss_off", "poss_def"]] = out[["poss_off", "poss_def"]].fillna(0.0)
-    out["w_o"] = ONOFF_MAX_OFFENSE * out["poss_off"] / (out["poss_off"] + ONOFF_K)
-    out["w_d"] = ONOFF_MAX_DEFENSE * out["poss_def"] / (out["poss_def"] + ONOFF_K)
-    out["o_avpm"] = SCALE * (out["w_o"] * out["onoff_o"] + (1 - out["w_o"]) * out["box_o"])
-    out["d_avpm"] = SCALE * (out["w_d"] * out["onoff_d"] + (1 - out["w_d"]) * out["box_d"])
+    out["w_o"] = ONOFF_MAX * out["poss_off"] / (out["poss_off"] + ONOFF_K_OFFENSE)
+    out["w_d"] = ONOFF_MAX * out["poss_def"] / (out["poss_def"] + ONOFF_K_DEFENSE)
+    out["o_avpm"] = out["w_o"] * out["onoff_o"] + (1 - out["w_o"]) * out["box_o"]
+    out["d_avpm"] = out["w_d"] * out["onoff_d"] + (1 - out["w_d"]) * out["box_d"]
     out["avpm"] = out["o_avpm"] + out["d_avpm"]
     return out
