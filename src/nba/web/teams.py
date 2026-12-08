@@ -56,6 +56,7 @@ def build_teams(
     games = _team_games(results)
     names = box.groupby("player_id")["name"].last()
     factors = _factors(box, results)
+    sums = _StintSums(stints)
 
     pages = {}
     for team, roster in current[current["games_this_season"] > 0].groupby("team"):
@@ -69,8 +70,8 @@ def build_teams(
             "d": d,
             "record": _record(played),
             "actual": factors.get(team, {}),
-            "rotation": _rotation_rows(rotation, stints, team),
-            "lineups": _lineups(stints, team, names),
+            "rotation": _rotation_rows(rotation, sums, team),
+            "lineups": _lineups(sums, team, names),
             "games": [
                 {
                     "id": g.game_id,
@@ -250,8 +251,8 @@ def _rotation(
     return out.sort_values(["share", "avpm"], ascending=False)
 
 
-def _rotation_rows(rotation: pd.DataFrame, stints: pd.DataFrame, team: str) -> list[dict]:
-    onoff = _on_off(stints, team, rotation.index)
+def _rotation_rows(rotation: pd.DataFrame, sums: _StintSums, team: str) -> list[dict]:
+    onoff = _on_off(sums, team, rotation.index)
     rows = []
     for pid, r in rotation.iterrows():
         on = onoff.get(pid, {})
@@ -280,31 +281,43 @@ def _rotation_rows(rotation: pd.DataFrame, stints: pd.DataFrame, team: str) -> l
 # ------------------------------------------------------------------- stints: on/off
 
 
-def _team_stints(stints: pd.DataFrame, team: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(the team's offensive stints, its defensive stints), lineup columns renamed p0..p4."""
-    offense = stints[stints["off_team"] == team]
-    defense = stints[stints["def_team"] == team]
-    cols = [f"p{i}" for i in range(5)]
-    offense = offense[["poss", "pts", *OFF_COLS]].set_axis(["poss", "pts", *cols], axis=1)
-    defense = defense[["poss", "pts", *DEF_COLS]].set_axis(["poss", "pts", *cols], axis=1)
-    return offense, defense
+LINEUP = [f"p{i}" for i in range(5)]
+
+
+class _StintSums:
+    """Every team's stints, summed once for the whole league (not once per team): totals,
+    per player on the floor, and per five-man unit, each for offense ("o") and defense
+    ("d"), with lineup columns renamed p0..p4."""
+
+    def __init__(self, stints: pd.DataFrame):
+        self.total, self.player, self.unit = {}, {}, {}
+        for side, team_col, lineup in (("o", "off_team", OFF_COLS), ("d", "def_team", DEF_COLS)):
+            t = stints[[team_col, "poss", "pts", *lineup]]
+            t = t.set_axis(["team", "poss", "pts", *LINEUP], axis=1)
+            self.total[side] = t.groupby("team")[["poss", "pts"]].sum()
+            long = t.melt(id_vars=["team", "poss", "pts"], value_vars=LINEUP, value_name="pid")
+            self.player[side] = long.groupby(["team", "pid"])[["poss", "pts"]].sum()
+            self.unit[side] = t.groupby(["team", *LINEUP])[["poss", "pts"]].sum()
+
+    def totals(self, side: str, team: str) -> pd.Series:
+        t = self.total[side]
+        return t.loc[team] if team in t.index else pd.Series({"poss": 0.0, "pts": 0.0})
+
+    @staticmethod
+    def of(frame: pd.DataFrame, team: str) -> pd.DataFrame:
+        if team in frame.index.get_level_values("team"):
+            return frame.xs(team, level="team")
+        return frame.iloc[:0].droplevel("team")
 
 
 def _per100(pts: float, poss: float) -> float | None:
     return _r(100 * pts / poss, 1) if poss > 0 else None
 
 
-def _on_off(stints: pd.DataFrame, team: str, pids) -> dict[int, dict]:
+def _on_off(sums: _StintSums, team: str, pids) -> dict[int, dict]:
     """Team net points per 100 possessions with each player on and off the floor."""
-    offense, defense = _team_stints(stints, team)
-    cols = [f"p{i}" for i in range(5)]
-    o_tot, d_tot = offense[["poss", "pts"]].sum(), defense[["poss", "pts"]].sum()
-
-    def by_player(side: pd.DataFrame) -> pd.DataFrame:
-        long = side.melt(id_vars=["poss", "pts"], value_vars=cols, value_name="pid")
-        return long.groupby("pid")[["poss", "pts"]].sum()
-
-    o_on, d_on = by_player(offense), by_player(defense)
+    o_tot, d_tot = sums.totals("o", team), sums.totals("d", team)
+    o_on, d_on = sums.of(sums.player["o"], team), sums.of(sums.player["d"], team)
     out = {}
     none = pd.Series({"poss": 0.0, "pts": 0.0})
     for pid in pids:
@@ -327,12 +340,9 @@ def _net(pts_for: float, poss_for: float, pts_against: float, poss_against: floa
     return _r(100 * (pts_for / poss_for - pts_against / poss_against), 1)
 
 
-def _lineups(stints: pd.DataFrame, team: str, names: pd.Series) -> list[dict]:
+def _lineups(sums: _StintSums, team: str, names: pd.Series) -> list[dict]:
     """The most-used five-man units."""
-    offense, defense = _team_stints(stints, team)
-    cols = [f"p{i}" for i in range(5)]
-    o = offense.groupby(cols)[["poss", "pts"]].sum()
-    d = defense.groupby(cols)[["poss", "pts"]].sum()
+    o, d = sums.of(sums.unit["o"], team), sums.of(sums.unit["d"], team)
     units = pd.merge(
         o, d, left_index=True, right_index=True, how="outer", suffixes=("_o", "_d")
     ).fillna(0.0)

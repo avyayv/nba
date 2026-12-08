@@ -209,7 +209,10 @@ overlay.addEventListener("click", (e) => {
 
 // --------------------------------------------------------------------- views
 async function playersView() {
-  const [players, teams] = await Promise.all([at("players.json"), at("teams.json")]);
+  // Team ratings fill their panel when they arrive: for a past night they take longer to build.
+  // (Asked for second: the server builds a past night's pages one at a time.)
+  const playersLoad = at("players.json"), teamsLoad = at("teams.json");
+  const players = await playersLoad;
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
   const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
   const state = { scope: "rot", team: "", key: "avpm", desc: true };
@@ -217,7 +220,6 @@ async function playersView() {
   const bins = new Map();
   for (const p of rot) { const b = Math.max(-5, Math.min(9, Math.floor(p.avpm))); bins.set(b, (bins.get(b) || 0) + 1); }
   const maxBin = Math.max(...bins.values());
-  const maxNet = Math.max(...teams.map((t) => Math.abs(t.net)));
 
   app.innerHTML = `<div class="grid">
     <section class="p">
@@ -239,9 +241,8 @@ async function playersView() {
       <section class="p"><h2>4) AvPM Distribution <span class="ctl dim">${rot.length}</span></h2><table class="t"><tbody>
         ${[...Array(15)].map((_, k) => 9 - k).map((b) => `<tr><td class="dim">${b === 9 ? "≥+9" : b === -5 ? "≤−5" : sg(b, 0)}</td><td class="l bars ${b >= 0 ? "pos" : "neg"}">${"█".repeat(Math.round(((bins.get(b) || 0) / maxBin) * 22))}</td><td class="dim">${bins.get(b) || ""}</td></tr>`).join("")}
       </tbody></table></section>
-      <section class="p"><h2>5) Team Ratings <span class="ctl"><a class="tabs" href="#/teams"><button type="button" tabindex="-1">All 30</button></a></span></h2><table class="t"><tbody>
-        ${teams.slice(0, 8).map((t) => `<tr data-team="${t.team}"><td class="l w">${t.team}</td><td class="${tone(t.net)}">${sg(t.net)}</td><td class="l bars pos">${"█".repeat(Math.round((Math.abs(t.net) / maxNet) * 12))}</td><td class="dim">${fx(t.wins, 0)}W</td></tr>`).join("")}
-      </tbody></table></section>
+      <section class="p"><h2>5) Team Ratings <span class="ctl"><a class="tabs" href="#/teams"><button type="button" tabindex="-1">All 30</button></a></span></h2><table class="t" id="tops"><tbody>
+        <tr><td class="l dim">Loading…</td></tr></tbody></table></section>
     </div>
   </div>`;
   resizers = [];
@@ -260,7 +261,12 @@ async function playersView() {
   sortable(document.getElementById("board"), state, render);
   goRow(tbody);
   app.querySelectorAll(".stack tbody").forEach(goRow);
-  app.querySelectorAll("tr[data-team]").forEach((tr) => tr.addEventListener("click", () => { location.hash = `#/teams/${tr.dataset.team}`; }));
+  const tops = document.getElementById("tops");
+  tops.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-team]"); if (tr) location.hash = `#/teams/${tr.dataset.team}`; });
+  teamsLoad.then((teams) => {
+    const maxNet = Math.max(...teams.map((t) => Math.abs(t.net)));
+    tops.tBodies[0].innerHTML = teams.slice(0, 8).map((t) => `<tr data-team="${t.team}"><td class="l w">${t.team}</td><td class="${tone(t.net)}">${sg(t.net)}</td><td class="l bars pos">${"█".repeat(Math.round((Math.abs(t.net) / maxNet) * 12))}</td><td class="dim">${fx(t.wins, 0)}W</td></tr>`).join("");
+  }).catch(() => { tops.tBodies[0].innerHTML = `<tr><td class="l dim">Unavailable</td></tr>`; });
   onTabs("scope", (v) => { state.scope = v; render(); });
   document.getElementById("team").addEventListener("change", (e) => { state.team = e.target.value; render(); });
 
