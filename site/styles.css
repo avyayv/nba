@@ -36,6 +36,7 @@ table { border-collapse: collapse; width: 100%; }
 .dim { color: var(--dim); }
 .pre { white-space: pre; }
 .msg { color: var(--dim); padding: 24px 0; }
+.p > .msg { padding: 16px 8px; }
 
 /* Frame */
 .top, main { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
@@ -93,6 +94,7 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .t th { color: var(--dim); font-weight: 400; text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
 .t td { text-align: right; padding: 2px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .t .l { text-align: left; }
+.t td.wrap { white-space: normal; }
 .t th button { all: unset; cursor: pointer; }
 .t th button:hover { color: var(--amb); }
 .t th[aria-sort="descending"] button::after { content: " ▼"; color: var(--amb); }

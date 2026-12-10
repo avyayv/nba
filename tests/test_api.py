@@ -222,3 +222,40 @@ def test_sql_reads_tables_and_refuses_anything_else(store, tmp_path):
     assert get(store, "/api/sql", q="SELECT count(*) FROM players")[1]["rows"] == [[4]]
     tables = {t["name"]: t for t in get(store, "/api/schema")[1]["tables"]}
     assert tables["players"]["rows"] == 4 and "pages" in tables
+
+
+def test_a_players_profile_has_his_bio_shots_by_zone_contract_awards_and_moves(store, tmp_path):
+    shot = dict.fromkeys(["rim_fgm", "rim_fga", "close_fgm", "close_fga", "mid_fgm", "mid_fga",
+                          "fg3m", "fg3a", "fg2m_ast", "fg3m_ast"], 0)  # fmt: skip
+    with store_db.writer(tmp_path / "nba.duckdb") as conn:
+        store_db.replace(
+            conn, "games", pd.DataFrame({"game_id": ["g1", "g2"], "season": [2027, 2026]})
+        )
+        store_db.replace(conn, "shots", pd.DataFrame([
+            {**shot, "game_id": "g1", "team": "DEN", "player_id": 1, "rim_fgm": 6, "rim_fga": 8,
+             "fg3m": 1, "fg3a": 2, "fg2m_ast": 3, "fg3m_ast": 1},
+            {**shot, "game_id": "g1", "team": "BOS", "player_id": 7, "mid_fgm": 2, "mid_fga": 10},
+            {**shot, "game_id": "g2", "team": "DEN", "player_id": 1, "rim_fgm": 1, "rim_fga": 1},
+        ]))  # fmt: skip
+        store_db.replace(
+            conn, "bios", pd.DataFrame([{"player_id": 1, "height_in": 83, "draft_pick": 41}])
+        )
+        store_db.replace(conn, "contracts", pd.DataFrame([
+            {"player_id": 1, "season": 2028, "team": "DEN", "salary": 59_000_000, "option": "player",
+             "guaranteed": 1, "as_of": "2026-12-09"},
+            {"player_id": 1, "season": 2027, "team": "DEN", "salary": 55_000_000, "option": None,
+             "guaranteed": 1, "as_of": "2026-12-09"},
+        ]))  # fmt: skip
+    status, p = get(store, "/api/players/jokic/profile")
+    assert status == 200 and p["bio"] == {"height_in": 83, "draft_pick": 41}
+    this = p["shots"][0]
+    assert (this["season"], this["games"], this["fga"]) == (2027, 1, 10)
+    assert this["rim"] == {"made": 6, "att": 8, "share": 0.8, "pct": 0.75}
+    assert (this["ast2"], this["ast3"]) == (0.5, 1.0)
+    assert [s["season"] for s in p["shots"]] == [2027, 2026]
+    league = p["league_shots"][0]
+    assert league["season"] == 2027 and league["fga"] == 20 and league["mid"]["share"] == 0.5
+    assert [c["season"] for c in p["contract"]] == [2027, 2028]
+    assert (
+        p["awards"] == [] and p["transactions"] == []
+    )  # tables not built yet: empty, not an error

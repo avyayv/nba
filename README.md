@@ -8,6 +8,8 @@ Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in
   next-game box score and blends that with play-by-play impact.
 - **RAPM:** how many points per 100 possessions each player adds on offense and saves
   on defense, controlling for every teammate and opponent who shared the floor.
+- **Shooting and Profile:** each player's shots by zone (rim, 3–10 ft, 10 ft to the arc,
+  threes) against the league, every season; bio, draft, contract, awards and transactions.
 - **Film Room:** recent ESPN clips, searchable by player, team, play type and date.
   It replaces the old nba-video-website project.
 
@@ -52,6 +54,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 |---|---|
 | `/api/players` | AvPM leaderboard (`q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
 | `/api/players/{id or name}` | ratings, history, projected box score, game log |
+| `/api/players/{key}/profile` | bio and draft, shots by zone each season (with the league's), contract, awards, transactions |
 | `/api/players/{key}/clips` | that player's clips |
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
 | `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `date=2016-01-15` for how things stood that night) |
