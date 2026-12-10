@@ -33,6 +33,14 @@ Everything between the NBA's feeds and a clean table of possessions and player-g
 - **Garbage time.** Follows Cleaning the Glass. A fourth-quarter action is garbage
   time when two or fewer starters are on the floor and the margin is at least 25 points
   with more than 9 minutes left, 20 with 6 to 9 minutes left, or 10 under that.
+- **Shot zones.** Every field goal is put in a zone by its distance, the zones
+  Basketball-Reference uses: rim (under 3 feet), close (3 to under 10), mid (10 feet
+  out to the arc) and three. Each player-game's makes, attempts and assisted makes by
+  zone go in the `shots` table (assists from the live feed's passer, or the
+  "(Camby 2 AST)" in stats.nba.com's text). On 2024-25, league and player shares and
+  percentages match Basketball-Reference's within about a point; 3PA share and 3P% match
+  the NBA's own for 2003-04, 2009-10 and 2024-25. A player whose logged shots don't add
+  up to his box score line gets a warning (1 player-game in 2024-25, none in 2009-10).
 - **Validation against the official box score.** A game is excluded if:
   - a lineup ever has other than five players;
   - points don't add up to the final score;

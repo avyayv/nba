@@ -1,6 +1,7 @@
 """Old games (stats.nba.com feeds) rebuilt into lineups, possessions and minutes."""
 
 import math
+import re
 
 import pandas as pd
 
@@ -72,6 +73,20 @@ def _raw():
         _act(2, "PT00M00.00S", 0, 0, "period", "end"),
     ]  # fmt: skip
     away[0]["statistics"]["points"] = 3  # 2 + the technical
+    # Shots carry their distance and result, and the box score counts them, as the feed's do.
+    stats = {p["personId"]: p["statistics"] for p in home + away}
+    for a in pbp:
+        if a["actionType"] not in ("Made Shot", "Missed Shot"):
+            continue
+        made, feet = a["actionType"] == "Made Shot", re.search(r"(\d+)'", a["description"])
+        a.update(shotResult="Made" if made else "Missed", shotDistance=int(feet[1]) if feet else 0,
+                 shotValue=3 if "3PT" in a["description"] else 2, isFieldGoal=1)  # fmt: skip
+        s = stats[a["personId"]]
+        s["fieldGoalsAttempted"] += 1
+        s["fieldGoalsMade"] += made
+        if a["shotValue"] == 3:
+            s["threePointersAttempted"] += 1
+            s["threePointersMade"] += made
     box = {"homeTeam": {"teamId": HOME, "teamTricode": "HOM", "players": home},
            "awayTeam": {"teamId": AWAY, "teamTricode": "AWY", "players": away}}  # fmt: skip
     return {"pbp": {"actions": pbp}, "box": box, "misc": None}

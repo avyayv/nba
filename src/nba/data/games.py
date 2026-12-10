@@ -56,6 +56,16 @@ SHIFT_COLUMNS = ["game_id", "team", "player_id", "start", "end", "pm"]
 # decision (see ``coachs_decision``). A player missing from the box score altogether
 # wasn't with the team that night.
 DNP_COLUMNS = ["game_id", "team", "player_id", "reason"]
+# Every player-game's field goals by where they were taken, from each shot's distance in
+# the play-by-play, made and attempted, and how many of his makes were assisted. The
+# zones are Basketball-Reference's: rim (under 3 feet), close (3 to under 10), mid (10
+# feet out to the arc) and threes. stats.nba.com gives whole feet, the live feed tenths;
+# on 2024-25 the shares and percentages match Basketball-Reference's within a point.
+SHOT_COLUMNS = [
+    "game_id", "team", "player_id", "rim_fgm", "rim_fga", "close_fgm", "close_fga",
+    "mid_fgm", "mid_fga", "fg3m", "fg3a", "fg2m_ast", "fg3m_ast",
+]  # fmt: skip
+RIM_UNDER_FT, CLOSE_UNDER_FT = 3, 10
 
 
 @dataclass
@@ -81,6 +91,7 @@ class ParsedGame:
     dnps: pd.DataFrame = field(
         default_factory=lambda: pd.DataFrame(columns=DNP_COLUMNS)
     )  # DNP_COLUMNS; empty for stats.nba.com games, which don't list them
+    shots: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHOT_COLUMNS))
 
     @property
     def usable(self) -> bool:
@@ -145,6 +156,7 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
     prev_elapsed, prev_home, prev_away = 0.0, 0, 0
     entered = {pid: (0.0, 0, 0) for side in on_court for pid in on_court[side]}
     shifts = []
+    shots: dict[int, dict[str, int]] = {}
 
     def leave(pid: int, side: str, at: float) -> None:
         start, home, away = entered.pop(pid)
@@ -192,6 +204,8 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
             side = side_of_player.get(pid)
             if side is not None and pid not in on_court[side]:
                 off_court_stats.append(f"action {action['actionNumber']}: {pid} not on court")
+        if kind in ("2pt", "3pt") and action.get("personId") in side_of_player:
+            _count_shot(shots, action)
 
         score_home, score_away = int(action["scoreHome"]), int(action["scoreAway"])
         home_ids = sorted(on_court["home"])
@@ -240,6 +254,8 @@ def parse_game(box: dict, pbp: dict) -> ParsedGame:
         columns=["offense", "score_home", "score_away", "starters_on_court"]
     )
     parsed.box = _player_box(parsed, teams, parsed.events)
+    parsed.shots = _shot_table(game_id, teams, side_of_player, shots)
+    _check_shots(parsed, teams)
 
     if off_court_stats:
         parsed.warnings.append(f"{len(off_court_stats)} stat(s) by players not on court")
@@ -325,6 +341,56 @@ def _player_box(parsed: ParsedGame, teams: dict, events: pd.DataFrame) -> pd.Dat
                 }
             )
     return pd.DataFrame(rows)
+
+
+def shot_zone(action: dict) -> str:
+    """rim, close, mid or three, from the shot's type and distance."""
+    if action["actionType"] == "3pt":
+        return "three"
+    feet = float(action.get("shotDistance") or 0)
+    return "rim" if feet < RIM_UNDER_FT else "close" if feet < CLOSE_UNDER_FT else "mid"
+
+
+def _count_shot(shots: dict[int, dict[str, int]], action: dict) -> None:
+    row = shots.setdefault(action["personId"], dict.fromkeys(SHOT_COLUMNS[3:], 0))
+    zone = shot_zone(action)
+    made = action.get("shotResult") == "Made"
+    prefix = "fg3" if zone == "three" else zone + "_fg"
+    row[prefix + "a"] += 1
+    row[prefix + "m"] += made
+    # The live feed names the passer; stats.nba.com's text ends "(Camby 2 AST)".
+    if made and (action.get("assistPersonId") or action.get("assisted")):
+        row["fg3m_ast" if zone == "three" else "fg2m_ast"] += 1
+
+
+def _shot_table(game_id: str, teams: dict, side_of_player: dict, shots: dict) -> pd.DataFrame:
+    rows = [
+        {"game_id": game_id, "team": teams[side_of_player[pid]]["teamTricode"],
+         "player_id": pid, **counts}
+        for pid, counts in shots.items()
+    ]  # fmt: skip
+    return pd.DataFrame(rows, columns=SHOT_COLUMNS)
+
+
+def _check_shots(parsed: ParsedGame, teams: dict) -> None:
+    """Warn when the play-by-play's shots don't add up to a player's box score line."""
+    shots = parsed.shots.set_index("player_id")
+    two = shots["rim_fga"] + shots["close_fga"] + shots["mid_fga"]
+    for t in teams.values():
+        for p in t["players"]:
+            stats = p.get("statistics", {})
+            if p["played"] != "1" or "twoPointersAttempted" not in stats:
+                continue
+            pid = p["personId"]
+            logged = (int(two.get(pid, 0)), int(shots["fg3a"].get(pid, 0)))
+            box = tuple(
+                int(stats[k] or 0) for k in ("twoPointersAttempted", "threePointersAttempted")
+            )
+            if logged != box:
+                parsed.warnings.append(
+                    f"{p['name']}: play-by-play shots {logged[0]}+{logged[1]}"
+                    f" vs box {box[0]}+{box[1]}"
+                )
 
 
 def _dnp_reason(player: dict) -> str | None:

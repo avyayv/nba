@@ -34,7 +34,7 @@ import pandas as pd
 
 from nba.data import store
 from nba.data.client import GAME_FINAL, NBAClient
-from nba.data.games import DNP_COLUMNS, SHIFT_COLUMNS, ParsedGame, parse_game
+from nba.data.games import DNP_COLUMNS, SHIFT_COLUMNS, SHOT_COLUMNS, ParsedGame, parse_game
 from nba.data.legacy import to_live
 
 log = logging.getLogger(__name__)
@@ -43,8 +43,8 @@ FIRST_SEASON = 2004  # 2003-04: LeBron James's rookie season
 LIVE_FIRST_SEASON = 2021  # 2020-21: the live CDN has 2019-20 too, but only 2/3 of its games
 SEASON_TYPE_CODES = {"regular": "2", "playoffs": "4"}
 MAX_REGULAR_SEASON_GAMES = 1230
-PARSER_VERSION = 1  # bump when parsing changes, to rebuild cached seasons
-LEGACY_PARSER_VERSION = 2  # the same, for seasons rebuilt from stats.nba.com (legacy.py)
+PARSER_VERSION = 2  # bump when parsing changes, to rebuild cached seasons
+LEGACY_PARSER_VERSION = 3  # the same, for seasons rebuilt from stats.nba.com (legacy.py)
 # In stats.nba.com's game log but never played: Celtics-Pacers, 2013-04-16, called off
 # after the Boston Marathon bombing.
 NEVER_PLAYED = {"0021201214"}
@@ -73,6 +73,8 @@ class SeasonData:
     # Who didn't play in each usable game, and why (games.DNP_COLUMNS); empty for
     # seasons parsed before it was kept and for stats.nba.com seasons.
     dnps: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=DNP_COLUMNS))
+    # Every usable player-game's field goals by zone (games.SHOT_COLUMNS).
+    shots: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=SHOT_COLUMNS))
 
     @property
     def n_games(self) -> int:
@@ -126,6 +128,7 @@ def load_seasons(seasons: Iterable[int], season_type: str, client: NBAClient) ->
         results=concat_results([p.results for p in parts]),
         shifts=_shifts([p.shifts for p in parts]),
         dnps=_dnps([p.dnps for p in parts]),
+        shots=_shots([p.shots for p in parts]),
     )
 
 
@@ -152,7 +155,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         if cached is not None:
             return cached
 
-    events, box, excluded, warnings, games, shifts, dnps = [], [], {}, {}, [], [], []
+    events, box, excluded, warnings, games, shifts, dnps, shots = [], [], {}, {}, [], [], [], []
     complete = True
     for game_id, game in _games(season, season_type, client):
         if game is None:
@@ -168,6 +171,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         box.append(game.box)
         shifts.append(game.shifts)
         dnps.append(game.dnps)
+        shots.append(game.shots)
     if not events:
         return None
 
@@ -180,6 +184,7 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
         results=_results(games),
         shifts=_shifts(shifts),
         dnps=_dnps(dnps),
+        shots=_shots(shots),
     )
     if db is not None:
         # An offline or partial load may be missing games, so it never stands in for the
@@ -197,12 +202,13 @@ def _load_season(season: int, season_type: str, client: NBAClient) -> SeasonData
                 "results": data.results,
                 "shifts": data.shifts,
                 "dnps": data.dnps,
+                "shots": data.shots,
             },  # fmt: skip
         )
     return data
 
 
-PARSED_TABLES = ("events", "box", "results", "shifts", "dnps")
+PARSED_TABLES = ("events", "box", "results", "shifts", "dnps", "shots")
 
 
 def save_parsed(
@@ -245,7 +251,7 @@ def load_parsed(conn, season: int, season_type: str, version: str) -> SeasonData
         return df.reindex(columns=columns) if columns is not None else df
 
     results, shifts = table("results", RESULT_COLUMNS), table("shifts", SHIFT_COLUMNS)
-    dnps = table("dnps", DNP_COLUMNS)
+    dnps, shots = table("dnps", DNP_COLUMNS), table("shots", SHOT_COLUMNS)
     return SeasonData(
         events=table("events"),
         box=table("box"),
@@ -255,6 +261,7 @@ def load_parsed(conn, season: int, season_type: str, version: str) -> SeasonData
         results=results if results is not None else _results([]),
         shifts=shifts if shifts is not None else _shifts([]),
         dnps=dnps if dnps is not None else _dnps([]),
+        shots=shots if shots is not None else _shots([]),
     )
 
 
@@ -316,6 +323,13 @@ def _dnps(parts: list[pd.DataFrame]) -> pd.DataFrame:
     parts = [p for p in parts if len(p)]
     if not parts:
         return pd.DataFrame(columns=DNP_COLUMNS)
+    return pd.concat(parts, ignore_index=True)
+
+
+def _shots(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return pd.DataFrame(columns=SHOT_COLUMNS)
     return pd.concat(parts, ignore_index=True)
 
 
