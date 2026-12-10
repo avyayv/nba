@@ -470,8 +470,8 @@ async function playerView(id, tab = "overview", query = "") {
             <tbody>${deal.map((c) => `<tr><td class="l w">${szn(c.season)}</td><td class="l">${esc(c.team || "")}</td><td class="big">${money(c.salary)}</td><td class="l dim">${c.option ? `${c.option.toUpperCase()} OPTION` : ""}</td></tr>`).join("")}</tbody></table></div>`
             : `<p class="msg">NOT UNDER CONTRACT</p>`}</section>
         <section class="p"><h2>Awards ${awards.length ? `<span class="ctl dim">${awards.length}</span>` : ""}</h2>
-          ${awards.length ? `<div class="scroll"><table class="t"><tbody>${counts.map(([a, k]) => `<tr><td class="l w">${esc(a)}</td><td class="big">${k}×</td>
-            <td class="l dim">${awards.filter((x) => x.award === a).map((x) => esc(x.season)).filter((v, i, all) => all.indexOf(v) === i).join(", ")}</td></tr>`).join("")}</tbody></table></div>`
+          ${awards.length ? `<div class="scroll"><table class="t"><tbody>${counts.map(([a, k]) => `<tr><td class="l wrap"><span class="w">${esc(a)}</span><br><span class="dim">${awards.filter((x) => x.award === a).map((x) => esc(`'${String(x.season).slice(-2)}`)).filter((v, i, all) => all.indexOf(v) === i).reverse().join(" ")}</span></td>
+            <td class="big">${k}×</td></tr>`).join("")}</tbody></table></div>`
             : `<p class="msg">NO AWARDS</p>`}</section>
       </div>
       <section class="p"><h2>Transactions</h2>
