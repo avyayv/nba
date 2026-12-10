@@ -104,7 +104,12 @@ needs. They are rebuilt, and the game then gets the same checks as any other.
 - **Run from home:** stats.nba.com drops cloud servers, so `uv run avpm people` runs on
   a home connection (about 45 minutes the first time, at 2 requests a second; later
   runs fetch only new players and active players' awards). Copy `data/nba/people` to
-  the server like the old seasons; every publish rebuilds the tables from it.
+  the server like the old seasons; every publish rebuilds the tables from it. The
+  movement log is a static file the server can reach, so each publish refreshes the
+  transactions itself.
+- **Contracts** (`contracts.py`): Basketball-Reference's contracts page, fetched by each
+  publish (one request a night; a failed fetch keeps the last copy) and matched to NBA
+  ids by name, then team, then first initial and team ("Ron Holland" is "Ronald Holland
+  II" to the NBA). On 2026-12-09 every one of its 460 players matched.
 - **Tables:** `bios` (players whose careers reach 2003-04), `draft`, `awards`,
   `transactions`. A birth date not fetched yet is missing, never guessed.
-- **Not here:** contracts and salaries. The NBA doesn't publish them.

@@ -90,9 +90,10 @@ def _run(args, client: NBAClient, db) -> int:
     log.info("wrote %d players to %s and history/%s.csv", len(ratings), out_dir / "latest.csv", day)
 
     if args.command == "publish":
-        # Bios, draft, awards and transactions from whatever `avpm people` has cached, and
-        # tonight's contracts (Basketball-Reference answers servers, stats.nba.com doesn't).
+        # Bios, draft and awards from whatever `avpm people` has cached; tonight's
+        # transactions and contracts (both answer servers, unlike the stats API).
         if not args.offline:
+            people.fetch_movement(client)
             contracts.fetch(client.cache_dir)
         people.write_tables(db, client.cache_dir)
         report = json.loads((model_dir / "report.json").read_text())

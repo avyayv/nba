@@ -10,9 +10,10 @@ Four stats.nba.com documents, cached under ``data/nba/people/`` like the games:
                       and weekly honors (one request each)
     NBA_Player_Movement  every signing, trade, waiver and release the NBA has logged
 
-stats.nba.com drops connections from cloud servers, as it does for the old games, so
-``avpm people`` runs from a home connection and the cache is copied to the server; every
-publish rebuilds the tables from whatever is cached (``build_tables``) without the network.
+stats.nba.com's API drops connections from cloud servers, as it does for the old games,
+so ``avpm people`` runs from a home connection and the cache is copied to the server.
+Every publish refreshes the transactions (``fetch_movement``: a static file the server
+can reach) and rebuilds the tables from whatever is cached (``build_tables``).
 
 Tables (``write_tables``):
 
@@ -110,6 +111,20 @@ def fetch(client: NBAClient, refresh_awards: bool = True) -> dict[str, int]:
                 counts["awards"] += 1
     log.info("people: %s", counts)
     return counts
+
+
+def fetch_movement(client: NBAClient) -> bool:
+    """Tonight's transactions. The player-movement log is a static file that, unlike the
+    stats API, answers servers, so every publish refreshes it; a failure keeps the last."""
+    try:
+        doc = client._get(MOVEMENT_URL)
+        if not doc or "NBA_Player_Movement" not in doc:
+            raise ValueError("no player-movement rows")
+    except Exception as exc:  # noqa: BLE001 - any failure keeps the last copy
+        log.warning("people: %s: %s; keeping the last copy", MOVEMENT_URL, exc)
+        return False
+    _write(_dir(client.cache_dir) / "movement.json.gz", doc)
+    return True
 
 
 def _current_season_label() -> str:
