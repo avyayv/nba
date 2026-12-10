@@ -112,4 +112,7 @@ needs. They are rebuilt, and the game then gets the same checks as any other.
   ids by name, then team, then first initial and team ("Ron Holland" is "Ronald Holland
   II" to the NBA). On 2026-12-09 every one of its 460 players matched.
 - **Tables:** `bios` (players whose careers reach 2003-04), `draft`, `awards`,
-  `transactions`. A birth date not fetched yet is missing, never guessed.
+  `transactions`. A birth date not fetched yet is missing, never guessed. The first
+  run (2026-12-09) took 43 minutes: 2,486 players, every one with a birth date and all
+  but 4 with a height; 4,776 awards for 713 players; 10,163 transactions, which the NBA
+  logs only from July 2015.
