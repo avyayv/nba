@@ -1,6 +1,7 @@
 """``avpm fit`` trains the model; ``avpm update`` (or plain ``avpm``) scores today;
 ``avpm publish`` scores today and rebuilds the website; ``avpm backfill`` downloads
-the seasons before 2020-21 from stats.nba.com (run it from a home connection).
+the seasons before 2020-21 from stats.nba.com, and ``avpm people`` the players' bios,
+draft, awards and transactions (run both from a home connection).
 
 Nightly use is just ``uv run avpm``: it downloads last night's games, re-projects
 every player and writes output/avpm/latest.csv plus a dated copy.
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from nba.data import store
+from nba.data import contracts, people, store
 from nba.data.client import NBAClient
 from nba.data.seasons import (
     FIRST_SEASON,
@@ -59,6 +60,14 @@ def _run(args, client: NBAClient, db) -> int:
             print(f"{format_season(season)}: {row['games']} games, {row['excluded']} excluded")
         return 0
 
+    if args.command == "people":
+        if not args.offline:
+            people.fetch(client)
+            contracts.fetch(client.cache_dir)
+        written = people.write_tables(db, client.cache_dir)
+        print(f"people: wrote {', '.join(written) or 'nothing (nothing cached)'}")
+        return 0
+
     if args.command == "fit":
         since = parse_season(args.since) if args.since else FIRST_SEASON
         validation = parse_season(args.validate_on) if args.validate_on else None
@@ -81,6 +90,12 @@ def _run(args, client: NBAClient, db) -> int:
     log.info("wrote %d players to %s and history/%s.csv", len(ratings), out_dir / "latest.csv", day)
 
     if args.command == "publish":
+        # Bios, draft and awards from whatever `avpm people` has cached; tonight's
+        # transactions and contracts (both answer servers, unlike the stats API).
+        if not args.offline:
+            people.fetch_movement(client)
+            contracts.fetch(client.cache_dir)
+        people.write_tables(db, client.cache_dir)
         report = json.loads((model_dir / "report.json").read_text())
         build_site(Path(args.site_dir), db, ratings, cells, history, report, fitted_on(model_dir))
         log.info("built the site: pages in %s, front end in %s", args.db, args.site_dir)
@@ -123,7 +138,10 @@ def _parser() -> argparse.ArgumentParser:
         prog="avpm", description="Daily player projections and AvPM (Avyay Plus-Minus)."
     )
     p.add_argument(
-        "command", nargs="?", choices=["update", "fit", "publish", "backfill"], default="update"
+        "command",
+        nargs="?",
+        choices=["update", "fit", "publish", "backfill", "people"],
+        default="update",
     )
     p.add_argument(
         "--since",
