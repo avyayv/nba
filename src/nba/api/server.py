@@ -84,6 +84,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
             DATE,
         ),
     ),
+    Endpoint(
+        "/api/players/{key}/profile",
+        "Bio and draft, shots by zone each season (with the league's), contract, awards and "
+        "transactions.",
+        Q.profile,
+    ),
     Endpoint("/api/players/{key}/clips", "Video clips of a player.", Q.player_clips, PAGE),
     Endpoint(
         "/api/movers",

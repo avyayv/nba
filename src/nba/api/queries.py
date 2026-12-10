@@ -286,6 +286,84 @@ def player(
     return out
 
 
+ZONES = ("rim", "close", "mid", "fg3")
+
+
+def profile(s: Store, key: str) -> dict:
+    """Who a player is: bio and draft, shots by zone each season (with the league's),
+    contract, awards and transactions. A part whose table isn't built yet is empty."""
+    pid = resolve_player(s, key)
+    try:
+        cur = s.db.cursor()
+    except LookupError as e:
+        raise NotFound(str(e)) from None
+
+    def rows(table: str, query: str, params: list) -> list[dict]:
+        if not store.has_table(cur, table):
+            return []
+        result = cur.execute(query, params)
+        names = [d[0] for d in result.description]
+        return [{k: _plain(v) for k, v in zip(names, r, strict=True)} for r in result.fetchall()]
+
+    bio = rows("bios", "SELECT * EXCLUDE (player_id) FROM bios WHERE player_id = ?", [pid])
+    sums = ", ".join(
+        f"sum({z}m)::INT AS {z}m, sum({z}a)::INT AS {z}a" if z == "fg3"
+        else f"sum({z}_fgm)::INT AS {z}m, sum({z}_fga)::INT AS {z}a"
+        for z in ZONES
+    ) + ", sum(fg2m_ast)::INT AS fg2m_ast, sum(fg3m_ast)::INT AS fg3m_ast"  # fmt: skip
+    shots = rows(
+        "shots",
+        f"""WITH s AS (SELECT g.season, sh.* FROM shots sh JOIN games g USING (game_id)),
+            me AS (SELECT season, count(*)::INT AS games, {sums} FROM s
+                   WHERE player_id = ? GROUP BY season),
+            lg AS (SELECT season, {sums} FROM s WHERE season IN (SELECT season FROM me)
+                   GROUP BY season)
+            SELECT 'player' AS who, * FROM me UNION ALL BY NAME SELECT 'league' AS who, * FROM lg
+            ORDER BY season DESC""",
+        [pid],
+    )
+    return {
+        "id": pid,
+        "bio": bio[0] if bio else None,
+        "shots": [_zones(r) for r in shots if r["who"] == "player"],
+        "league_shots": [_zones(r) for r in shots if r["who"] == "league"],
+        "contract": rows(
+            "contracts",
+            "SELECT season, team, salary, option, guaranteed, as_of FROM contracts "
+            "WHERE player_id = ? ORDER BY season, team",
+            [pid],
+        ),
+        "awards": rows(
+            "awards",
+            "SELECT season, award, team_number, conference, month, week, team, kind FROM awards "
+            "WHERE player_id = ? ORDER BY season DESC, award",
+            [pid],
+        ),
+        "transactions": rows(
+            "transactions",
+            "SELECT date, kind, team, description FROM transactions "
+            "WHERE player_id = ? ORDER BY date DESC",
+            [pid],
+        ),
+    }
+
+
+def _zones(r: dict) -> dict:
+    """One season's shots: per zone attempts, makes, share of attempts and percentage."""
+    fga = sum(r[f"{z}a"] or 0 for z in ZONES)
+    fg2m = sum(r[f"{z}m"] or 0 for z in ZONES[:3])
+    out = {"season": r["season"], "fga": fga}
+    if "games" in r and r["games"] is not None:
+        out["games"] = r["games"]
+    for z in ZONES:
+        made, att = r[f"{z}m"] or 0, r[f"{z}a"] or 0
+        out[z] = {"made": made, "att": att, "share": att / fga if fga else None,
+                  "pct": made / att if att else None}  # fmt: skip
+    out["ast2"] = r["fg2m_ast"] / fg2m if fg2m else None
+    out["ast3"] = r["fg3m_ast"] / r["fg3m"] if r["fg3m"] else None
+    return out
+
+
 def _games(log: list[dict], games: int, season: str) -> list[dict]:
     if not season:
         return log[: max(0, int(games))]

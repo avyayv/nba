@@ -296,7 +296,18 @@ function filmGrid(el, path, empty) {
 const szn = (y) => `${y - 1}-${String(y).slice(2)}`;
 const pctf = (v) => (v == null ? "–" : (v * 100).toFixed(1));
 
-const PLAYER_TABS = [["overview", "Overview"], ["projections", "Projections"], ["seasons", "Seasons"], ["log", "Game Log"], ["film", "Film"]];
+const PLAYER_TABS = [["overview", "Overview"], ["projections", "Projections"], ["seasons", "Seasons"], ["shooting", "Shooting"], ["log", "Game Log"], ["profile", "Profile"], ["film", "Film"]];
+// Profiles (bio, shots by zone, contract, awards, moves) come from the API; a player page
+// still renders if one isn't there.
+const profileOf = (id) => api(`/players/${id}/profile`).catch(() => null);
+const feet = (inches) => (inches == null ? "–" : `${Math.floor(inches / 12)}-${inches % 12}`);
+const ageOn = (born) => {
+  if (!born) return null;
+  const b = new Date(`${born}T12:00:00`), now = asOf ? new Date(`${asOf}T12:00:00`) : new Date();
+  return now.getFullYear() - b.getFullYear() - (now < new Date(now.getFullYear(), b.getMonth(), b.getDate()) ? 1 : 0);
+};
+const money = (v) => (v == null ? "–" : `$${(v / 1e6).toFixed(1)}M`);
+const ZONES = [["rim", "RIM", "Under 3 feet"], ["close", "3–10 FT", "3 to 10 feet"], ["mid", "10 FT–ARC", "10 feet out to the arc"], ["fg3", "3PT", "Threes"]];
 
 // Injury reports arrive as free text ("Right Knee; Contusion", "Right Groin tendinitis").
 const injuryText = (r) => (r || "Injury").split(/\s*[;/]\s*/).filter(Boolean)
@@ -318,7 +329,9 @@ const injuryPanel = (ir) => {
 };
 
 async function playerView(id, tab = "overview", query = "") {
-  const [p, players, meta] = await Promise.all([at(`players/${id}.json`), at("players.json"), load("meta.json")]);
+  const [p, players, meta, prof] = await Promise.all([at(`players/${id}.json`), at("players.json"), load("meta.json"), profileOf(id)]);
+  const bio = prof?.bio, age = ageOn(bio?.birth_date);
+  const bioLine = bio ? [bio.position, bio.height_in && feet(bio.height_in), bio.weight_lb && `${bio.weight_lb} LB`, age != null && `AGE ${age}`].filter(Boolean).map(esc).join(" · ") : "";
   const pool = players.filter((x) => x.gp >= 5 && x.min >= 15).sort((a, b) => b.avpm - a.avpm);
   const rank = pool.findIndex((x) => x.id === p.id) + 1;
   const row = players.find((x) => x.id === p.id) || {};
@@ -327,7 +340,7 @@ async function playerView(id, tab = "overview", query = "") {
 
   const hero = `<section class="p hero">
     <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
-      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p>${injuryTag(n.injury_return)}</div></div>
+      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p>${bioLine ? `<p class="dim">${bioLine}</p>` : ""}${injuryTag(n.injury_return)}</div></div>
     <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM</span></div>
     <dl class="kv strip">
       <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
@@ -411,6 +424,60 @@ async function playerView(id, tab = "overview", query = "") {
         <td class="big">${fx(r.pts)}</td><td>${fx(r.reb)}</td><td>${fx(r.ast)}</td><td class="hide-sm">${fx(r.stl)}</td><td class="hide-sm">${fx(r.blk)}</td><td class="hide-sm">${fx(r.tov)}</td>
         <td class="hide-sm">${pctf(r.fg_pct)}</td><td class="hide-sm">${pctf(r.fg3_pct)}</td><td class="hide-sm">${pctf(r.ft_pct)}</td><td>${pctf(r.ts_pct)}</td><td class="hide-sm ${tone(r.pm)}">${sg(r.pm, 1)}</td>
         <td class="big ${tone(r.avpm)}">${sg(r.avpm)}</td><td class="hide-sm ${tone(r.o)}">${sg(r.o)}</td><td class="hide-sm ${tone(r.d)}">${sg(r.d)}</td><td class="${tone(r.rapm)}">${sg(r.rapm)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    return;
+  }
+
+  if (tab === "shooting") {
+    const rows = prof?.shots || [];
+    if (!rows.length) { app.innerHTML = `${hero}<section class="p"><h2>Shooting</h2><p class="msg">NO SHOT ZONES FOR ${esc(surname(p.name).toUpperCase())} YET</p></section>`; return; }
+    const lg = Object.fromEntries((prof.league_shots || []).map((r) => [r.season, r]));
+    const now = rows[0], league = lg[now.season] || {};
+    const pc = (v) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+    const vs = (a, b) => (a == null || b == null ? "" : `<span class="${tone(a - b)}">${sg((a - b) * 100, 1)}</span>`);
+    app.innerHTML = `${hero}<div class="stack">
+      <section class="p"><h2>Shot Zones <span class="ctl dim">${szn(now.season)} · ${now.games} GP · ${now.fga} FGA</span></h2><div class="scroll"><table class="t">
+        <thead><tr><th class="l">Zone</th><th class="l">Share of Shots</th><th>Share</th><th>Lg</th><th>FG%</th><th>Lg</th><th>±</th><th>Made</th></tr></thead>
+        <tbody>${ZONES.map(([k, label, what]) => { const z = now[k], l = league[k] || {}; return `<tr><td class="l w">${label} ${info(what)}</td><td class="l bars">${blocks(z.share ?? 0, 20)}</td>
+          <td class="big">${pc(z.share)}</td><td class="dim">${pc(l.share)}</td><td class="big">${pc(z.pct)}</td><td class="dim">${pc(l.pct)}</td><td>${vs(z.pct, l.pct)}</td><td class="dim">${z.made}-${z.att}</td></tr>`; }).join("")}</tbody></table></div>
+        <dl class="kv"><div><dt>ASSISTED 2S ${info("Share of his made twos someone assisted")}</dt><dd>${pc(now.ast2)}</dd></div><div><dt>LG</dt><dd class="dim">${pc(league.ast2)}</dd></div>
+          <div><dt>ASSISTED 3S</dt><dd>${pc(now.ast3)}</dd></div><div><dt>LG</dt><dd class="dim">${pc(league.ast3)}</dd></div></dl></section>
+      <section class="p"><h2>By Season <span class="ctl dim">Share / FG%</span></h2><div class="scroll"><table class="t">
+        <thead><tr><th class="l">Season</th><th>GP</th><th>FGA</th>${ZONES.map(([, label]) => `<th>${label}</th>`).join("")}<th class="hide-sm">AST 2</th><th class="hide-sm">AST 3</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td class="l w">${szn(r.season)}</td><td>${r.games}</td><td>${r.fga}</td>${ZONES.map(([k]) => `<td>${pctf(r[k].share)} <span class="dim">/ ${pctf(r[k].pct)}</span></td>`).join("")}
+          <td class="hide-sm">${pctf(r.ast2)}</td><td class="hide-sm">${pctf(r.ast3)}</td></tr>`).join("")}</tbody></table></div></section>
+    </div>`;
+    return;
+  }
+
+  if (tab === "profile") {
+    const b = bio || {};
+    const draft = b.draft_year == null ? "Undrafted" : `${b.draft_year} · R${b.draft_round} #${b.draft_pick}${b.draft_team ? ` · ${esc(b.draft_team)}` : ""}`;
+    const born = b.birth_date ? day(b.birth_date, { month: "short", day: "numeric", year: "numeric" }) : "–";
+    const deal = prof?.contract || [];
+    const left = deal.length ? deal[0].guaranteed : null;
+    const awards = prof?.awards || [];
+    const counts = Object.entries(awards.reduce((m, a) => ({ ...m, [a.award]: (m[a.award] || 0) + 1 }), {})).sort((x, y) => y[1] - x[1]);
+    const moves = prof?.transactions || [];
+    app.innerHTML = `${hero}<div class="grid pl">
+      <div class="stack">
+        <section class="p"><h2>Bio</h2><dl class="kv">
+          <div><dt>POS</dt><dd>${esc(b.position || "–")}</dd></div><div><dt>HEIGHT</dt><dd>${feet(b.height_in)}</dd></div>
+          <div><dt>WEIGHT</dt><dd>${b.weight_lb ?? "–"}</dd></div><div><dt>AGE</dt><dd>${age ?? "–"}</dd></div>
+          <div><dt>BORN</dt><dd>${born}</dd></div><div><dt>FROM</dt><dd>${esc(b.college || b.country || "–")}</dd></div>
+          <div><dt>DRAFT</dt><dd>${draft}</dd></div><div><dt>SEASONS</dt><dd>${b.from_year != null ? `${b.from_year}–${b.to_year}` : "–"}</dd></div></dl></section>
+        <section class="p"><h2>Contract ${deal.length ? `<span class="ctl dim">${money(left)} Guaranteed · As Of ${day(deal[0].as_of)}</span>` : ""}</h2>
+          ${deal.length ? `<div class="scroll"><table class="t"><thead><tr><th class="l">Season</th><th class="l">Team</th><th>Salary</th><th class="l">Option</th></tr></thead>
+            <tbody>${deal.map((c) => `<tr><td class="l w">${szn(c.season)}</td><td class="l">${esc(c.team || "")}</td><td class="big">${money(c.salary)}</td><td class="l dim">${c.option ? `${c.option.toUpperCase()} OPTION` : ""}</td></tr>`).join("")}</tbody></table></div>`
+            : `<p class="msg">NOT UNDER CONTRACT</p>`}</section>
+        <section class="p"><h2>Awards ${awards.length ? `<span class="ctl dim">${awards.length}</span>` : ""}</h2>
+          ${awards.length ? `<div class="scroll"><table class="t"><tbody>${counts.map(([a, k]) => `<tr><td class="l wrap"><span class="w">${esc(a)}</span><br><span class="dim">${awards.filter((x) => x.award === a).map((x) => esc(`'${String(x.season).slice(-2)}`)).filter((v, i, all) => all.indexOf(v) === i).reverse().join(" ")}</span></td>
+            <td class="big">${k}×</td></tr>`).join("")}</tbody></table></div>`
+            : `<p class="msg">NO AWARDS</p>`}</section>
+      </div>
+      <section class="p"><h2>Transactions</h2>
+        ${moves.length ? `<div class="scroll"><table class="t"><tbody>${moves.map((m) => `<tr><td class="l dim">${day(m.date, { month: "short", day: "numeric", year: "numeric" })}</td><td class="l">${esc(m.kind)}</td><td class="l wrap">${esc(m.description)}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="msg">NO TRANSACTIONS ON RECORD</p>`}</section>
+    </div>`;
     return;
   }
 
