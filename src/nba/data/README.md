@@ -10,6 +10,7 @@ Everything between the NBA's feeds and a clean table of possessions and player-g
 | [`seasons.py`](seasons.py) | Lists a season's games, parses them, drops broken ones, and keeps finished seasons in the database |
 | [`store.py`](store.py) | The DuckDB database: tables, the copy-and-swap writer, the sandboxed reader |
 | [`clips.py`](clips.py) | The Film Room: indexes recent ESPN video clips (metadata only) into SQLite and searches them |
+| [`people.py`](people.py) | Players' bios (height, weight, birth date), the draft, awards and transactions from stats.nba.com |
 | [`markets.py`](markets.py) | Kalshi and Polymarket prices for a game, now and minute by minute (public, keyless) |
 
 ## client.py
@@ -91,3 +92,19 @@ needs. They are rebuilt, and the game then gets the same checks as any other.
 - **Search:** every word must appear in the title, description, teams or players
   (accents ignored, input matched literally). Filters for team, play type, date and
   player intersect.
+
+## people.py
+
+- **Sources (stats.nba.com):** `playerindex` (every player in NBA history: height,
+  weight, position, college, country, jersey, draft year/round/pick, first and last
+  season, in one request), `commonplayerinfo` (birth date, one request per player,
+  fetched once), `drafthistory` (every pick with the team that made it),
+  `playerawards` (one request per player; re-fetched for active players on each run)
+  and the NBA's player-movement log (signings, trades, waivers, releases).
+- **Run from home:** stats.nba.com drops cloud servers, so `uv run avpm people` runs on
+  a home connection (about 45 minutes the first time, at 2 requests a second; later
+  runs fetch only new players and active players' awards). Copy `data/nba/people` to
+  the server like the old seasons; every publish rebuilds the tables from it.
+- **Tables:** `bios` (players whose careers reach 2003-04), `draft`, `awards`,
+  `transactions`. A birth date not fetched yet is missing, never guessed.
+- **Not here:** contracts and salaries. The NBA doesn't publish them.

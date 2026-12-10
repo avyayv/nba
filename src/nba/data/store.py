@@ -13,6 +13,10 @@ the NBA sent, downloaded once. Everything built from them lives here:
     shots           every player-game's field goals by zone (rim, 4-9 ft, 10 ft to the arc,
                     three), made and attempted, and his assisted makes
     onoff           on/off RAPM as of each game date
+    bios            every player since 2003-04: height, weight, birth date, draft
+    draft           every pick of every draft, with the team that made it
+    awards          every award a player won
+    transactions    every signing, trade, waiver and release the NBA has logged
     rapm            each season's RAPM leaderboard
     -- written by each publish:
     players         today's ratings and projected box score for every active player
