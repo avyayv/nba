@@ -236,7 +236,14 @@ def _action(a: dict, side: str | None) -> dict:
         "side": side,
         "scoreHome": a["scoreHome"],
         "scoreAway": a["scoreAway"],
+        "shotDistance": a.get("shotDistance"),
+        "shotResult": a.get("shotResult"),
+        "assisted": kind in ("2pt", "3pt") and _ASSISTED.search(text) is not None,
     }
+
+
+# A made shot's description names its passer: "Payton 14' Jump Shot (2 PTS) (Grant 1 AST)".
+_ASSISTED = re.compile(r"\(.+ \d+ AST\)")
 
 
 def _mark_possessions(actions: list[dict], teams: dict) -> None:

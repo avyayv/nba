@@ -10,6 +10,8 @@ the NBA sent, downloaded once. Everything built from them lives here:
                     ``games`` view)
     shifts          every stretch a player spent on the floor (from 2026-27 on)
     dnps            who didn't play in each game, and why (from 2026-27 on)
+    shots           every player-game's field goals by zone (rim, 4-9 ft, 10 ft to the arc,
+                    three), made and attempted, and his assisted makes
     onoff           on/off RAPM as of each game date
     rapm            each season's RAPM leaderboard
     -- written by each publish:
