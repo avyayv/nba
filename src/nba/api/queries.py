@@ -22,6 +22,7 @@ import duckdb
 from nba.data import store
 from nba.data.clips import ClipCatalog, fold
 from nba.data.seasons import parse_season
+from nba.web import matchup as M
 from nba.web.as_of import Snapshot, parse_date
 from nba.web.teams import what_if
 
@@ -487,6 +488,55 @@ def team_rotations(s: Store, abbr: str, game: str = "", date: str = "") -> dict:
         "games": [{k: g[k] for k in keys} for g in games],
         "game": pick,
     }
+
+
+def matchup(
+    s: Store,
+    home: str = "",
+    away: str = "",
+    venue: str = "home",
+    fill: str = "auto",
+    home_out: str = "",
+    away_out: str = "",
+    home_minutes: str = "",
+    away_minutes: str = "",
+    date: str = "",
+) -> dict:
+    """The Win Probability Playground (``nba.web.matchup``): two teams' rotations, with
+    players ruled out (``home_out``: "doncic,reaves") or given minutes (``home_minutes``:
+    "reaves:30"), and the game's win probability and spread before and after."""
+    if not home or not away:
+        raise ValueError("give two teams: home=LAL&away=BOS")
+    home, away = home.upper(), away.upper()
+    if home == away:
+        raise ValueError("pick two different teams")
+    if venue not in M.VENUES:
+        raise ValueError(f"venue is {' or '.join(M.VENUES)}, not {venue!r}")
+    label, _, base = _team_season(s, "", date)
+    all_teams = s.load(f"{base}.json")
+    nets = {t["team"]: t["net"] for t in all_teams}
+    sides, usages = {}, {}
+    for key, abbr, out, minutes in (
+        ("home", home, home_out, home_minutes),
+        ("away", away, away_out, away_minutes),
+    ):
+        if abbr not in nets:
+            raise NotFound(f"no team {abbr!r}", sorted(nets))
+        page = s.load(f"{base}/{abbr}.json")
+        if "rotation" not in page:
+            raise ValueError("this build has no rotations to edit")
+        page = {**page, "team": abbr, "rank": 1 + sum(n > page["net"] for n in nets.values())}
+        rot = page["rotation"]
+        outs = ",".join(f"{k}:0" for k in filter(None, (x.strip() for x in out.split(","))))
+        set_minutes = _parse_minutes(rot, minutes) | _parse_minutes(rot, outs)
+        others = [n for t, n in nets.items() if t != abbr]
+        sides[key] = {**M.rotation(page, set_minutes, fill, others), "name": team_name(abbr, label)}
+        try:
+            usages[key] = s.load(f"{s.on(date)}rotations/{abbr}.json")["usage"]
+        except NotFound:
+            usages[key] = None
+    result = M.matchup(sides["home"], sides["away"], venue, usages["home"], usages["away"])
+    return {"season": label, **({"date": date} if date else {}), "fill": fill, **result}
 
 
 def _parse_minutes(rotation: list[dict], spec: str) -> dict[int, float]:

@@ -36,6 +36,7 @@ SLOPE = 2.140
 # SD 13.2). Used only to show an expected margin, comparable with a betting spread.
 MARGIN_HCA = 2.05
 MARGIN_SLOPE = 1.12
+MARGIN_SD = 13.2
 
 REGULATION = 2880
 QUARTER = 720
@@ -59,8 +60,9 @@ def drift(diff: float) -> float:
     return HCA + SLOPE * diff
 
 
-def expected_margin(diff: float) -> float:
-    return MARGIN_HCA + MARGIN_SLOPE * diff
+def expected_margin(diff: float, home_court: bool = True) -> float:
+    """Expected final home margin. ``home_court`` False: a neutral floor, no home edge."""
+    return (MARGIN_HCA if home_court else 0.0) + MARGIN_SLOPE * diff
 
 
 def win_prob(margin: float, secs_left: float, diff: float, final: bool = False) -> float:
@@ -75,8 +77,13 @@ def win_prob(margin: float, secs_left: float, diff: float, final: bool = False) 
     return min(max(p, FLOOR), 1 - FLOOR)
 
 
-def pregame(diff: float) -> float:
-    return win_prob(0, REGULATION, diff)
+def pregame(diff: float, home_court: bool = True) -> float:
+    """P(home wins) before tip-off. ``home_court`` False: a neutral floor (no ``HCA``),
+    so two equal teams are a coin flip."""
+    if home_court:
+        return win_prob(0, REGULATION, diff)
+    p = 0.5 * (1 + math.erf(SLOPE * diff / SIGMA / math.sqrt(2)))
+    return min(max(p, FLOOR), 1 - FLOOR)
 
 
 # ------------------------------------------------------------------------------ fit

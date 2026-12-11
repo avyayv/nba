@@ -131,6 +131,28 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     Endpoint("/api/teams/{abbr}/clips", "Video clips of a team.", Q.team_clips, PAGE),
     Endpoint(
+        "/api/matchup",
+        "Win probability playground: two teams' rotations (players out, minutes set), the "
+        "pregame win probability and spread before and after, each team's off/def/net "
+        "rating, an expected rotation chart, and the model's constants and assumptions.",
+        Q.matchup,
+        (
+            ("home", "home team (or the first team, on a neutral floor), e.g. LAL"),
+            ("away", "away team, e.g. BOS"),
+            ("venue", "home (default) or neutral: no home-court edge"),
+            (
+                "fill",
+                "auto (default): the rest of the rotation fills freed minutes; "
+                "manual: only players you set move, scaled to 240",
+            ),
+            ("home_out", "players out, by id or name, e.g. doncic,reaves"),
+            ("away_out", "players out, by id or name"),
+            ("home_minutes", "player:minutes pairs, e.g. reaves:34,knecht:20"),
+            ("away_minutes", "player:minutes pairs"),
+            DATE,
+        ),
+    ),
+    Endpoint(
         "/api/games",
         "Games on a date: score, clock, win probability (AvPM with tonight's actives), "
         "Kalshi and Polymarket odds.",

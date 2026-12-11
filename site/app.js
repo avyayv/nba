@@ -1076,7 +1076,9 @@ async function gameView(id, tab = "overview") {
   const out = () => {
     const rows = [g.away, g.home].flatMap((s) => s.strength.out.map((p) => `<tr><td class="l">${s.team}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td></tr>`));
     const rating = (s) => (s.strength.going_in != null ? "" : `<div><dt>${s.team}</dt><dd><span class="${tone(s.strength.rating)}">${sg(s.strength.rating)}</span>${s.strength.full != null && Math.abs(s.strength.full - s.strength.rating) > 0.005 ? ` <span class="dim">(Full ${sg(s.strength.full)})</span>` : ""}</dd></div>`);
-    return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}</h2>
+    const outs = (side) => side.strength.out.map((p) => p.id).join(",");
+    const play = `#/matchup?home=${g.home.team}&away=${g.away.team}${outs(g.home) ? `&home_out=${outs(g.home)}` : ""}${outs(g.away) ? `&away_out=${outs(g.away)}` : ""}`;
+    return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}<span class="ctl"><a class="tabs" href="${play}"><button type="button" tabindex="-1">Playground</button></a></span></h2>
       <dl class="kv one">${rating(g.away)}${rating(g.home)}</dl>
       <table class="t"><tbody>${rows.join("") || `<tr><td class="l dim">${g.actives ? "Nobody From The Rotation" : "Rosters Not Posted Yet"}</td></tr>`}</tbody></table></section>`;
   };
@@ -1254,7 +1256,7 @@ function wpChart(el, g) {
 
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
+const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["MATCHUP", "#/matchup"], ["PLAYGROUND", "#/matchup"], ["WIN PROBABILITY", "#/matchup"], ["API", "#/api"]];
 let index = null, indexOf = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index && indexOf === asOf) return index;
@@ -1299,9 +1301,267 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.closest("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
-  const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film" }[e.key];
+  const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film", 5: "#/matchup" }[e.key];
   if (nav) location.hash = nav;
 });
+
+// ------------------------------------------------------------------ playground
+// Win Probability Playground: two teams, each team's rotation to edit (rule players out,
+// drag minutes), and what the site's model makes of the game. Every number comes from
+// /api/matchup (nba/web/matchup.py), so the page and the API never disagree.
+const MATCHUP_NOTE = "Each team starts from its Teams-page rotation: every player's minutes over his last 5 games available, fitted to 240. Rule a player out or drag his minutes; the rating is AvPM × minutes / 48, and the rating difference gives the Games page's pregame win probability and spread.";
+const idMinutes = (s) => new Map((s || "").split(",").map((x) => x.split(":").map(Number)).filter(([id, m]) => id > 0 && Number.isFinite(m)));
+const idList = (s) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+async function matchupView(query = "") {
+  const q = new URLSearchParams(query || "");
+  const teams = await at("teams.json");
+  const abbrs = teams.map((t) => t.team).sort();
+  const known = (t) => abbrs.includes((t || "").toUpperCase());
+  const state = {
+    home: (q.get("home") || "").toUpperCase(), away: (q.get("away") || "").toUpperCase(),
+    venue: q.get("venue") === "neutral" ? "neutral" : "home", fill: q.get("fill") === "manual" ? "manual" : "auto",
+    set: { home: idMinutes(q.get("home_minutes")), away: idMinutes(q.get("away_minutes")) },
+    // Players out by name (links from elsewhere); turned into ids by the first answer.
+    names: { home: idList(q.get("home_out")), away: idList(q.get("away_out")) },
+  };
+  if (!known(state.home) || !known(state.away) || state.home === state.away) {
+    [state.home, state.away] = [teams[0].team, teams[1].team];
+    state.set = { home: new Map(), away: new Map() };
+  }
+  const opts = (cur) => abbrs.map((t) => `<option value="${t}"${t === cur ? " selected" : ""}>${t} · ${esc(teamName(t))}</option>`).join("");
+  const sidePanel = (k) => `<section class="p mu-side" id="mus-${k}"><h2><span data-f="title"></span><span class="ctl"><span class="dim" data-f="assigned"></span><span class="tabs"><button type="button" data-reset="${k}">Reset</button></span></span></h2>
+    <dl class="kv strip"><div><dt>OFF</dt><dd data-f="o"></dd></div><div><dt>DEF</dt><dd data-f="d"></dd></div><div><dt>NET</dt><dd data-f="net"></dd></div><div><dt>RANK</dt><dd data-f="rank"></dd></div></dl>
+    <div class="scroll"><table class="t mu"><thead><tr><th class="l">Player</th><th></th><th class="l">Minutes</th><th>Min</th><th class="hide-sm">Base</th><th class="hide-sm">AvPM</th><th title="AvPM × Min / 48: what he adds to the team rating">Team Pts</th><th class="hide-sm" title="Change in team points from the baseline rotation">Δ</th></tr></thead><tbody data-f="rows"></tbody></table></div>
+    <h3 class="sub-h">Expected Rotation ${info("Each player's chance of being on the floor in each minute: his minute-by-minute usage this season, rescaled so his row adds to his minutes and every minute has five players.")}</h3>
+    <div class="chart rot mu-chart" data-f="chart"></div></section>`;
+  app.innerHTML = `<section class="p mu-board"><h2>Win Probability Playground ${info(MATCHUP_NOTE)}<span class="ctl">${asOfNote()}
+      ${tabs("mu-venue", [["home", "Home Court"], ["neutral", "Neutral"]], state.venue)}
+      <span class="tabs"><button type="button" id="mu-swap" title="Swap home and away">⇄ Swap</button></span>
+      ${tabs("mu-fill", [["auto", "Auto Fill"], ["manual", "Manual"]], state.fill)}
+      <span class="tabs"><button type="button" id="mu-reset">Reset All</button></span></span></h2>
+    <div class="mu-top">
+      <div class="side"><span class="tabs"><select id="mu-away" aria-label="Away team">${opts(state.away)}</select></span><b data-g="away-team"></b><span class="dim" data-g="away-net"></span></div>
+      <div class="mid"><div class="score" data-g="fav"></div><div data-g="where"></div></div>
+      <div class="side r"><span class="tabs"><select id="mu-home" aria-label="Home team">${opts(state.home)}</select></span><b data-g="home-team"></b><span class="dim" data-g="home-net"></span></div>
+    </div>
+    <div class="wpbar" aria-hidden="true"><span class="a" data-g="bar-a"></span><span class="h" data-g="bar-h"></span><i data-g="bar-base" title="Baseline"></i></div>
+    <dl class="kv strip five">
+      <div><dt data-g="wp-label">WIN %</dt><dd data-g="wp"></dd></div>
+      <div><dt>SPREAD ${info("Expected final margin, as a betting line: the favourite, minus the points.")}</dt><dd data-g="spread"></dd></div>
+      <div><dt>80% RANGE ${info("Final margins land in this range 8 times in 10 (one standard deviation is 13.2 points).")}</dt><dd data-g="range"></dd></div>
+      <div><dt>VS BASELINE</dt><dd data-g="dwp"></dd></div>
+      <div><dt>SPREAD MOVE</dt><dd data-g="dspread"></dd></div>
+    </dl>
+    <p class="chip mu-tonight" id="mu-tonight" hidden></p></section>
+    <div class="grid two">${sidePanel("away")}${sidePanel("home")}</div>
+    <section class="p"><h2>Model ${info("What the numbers above assume. Constants are fitted on 2015-16 to 2024-25.")}</h2><div class="notes" id="mu-model"></div></section>`;
+
+  const $ = (id) => document.getElementById(id);
+  const g = (k) => app.querySelector(`[data-g="${k}"]`);
+  const panel = (k) => $(`mus-${k}`);
+  const f = (k, name) => panel(k).querySelector(`[data-f="${name}"]`);
+  let data = null, ctrl = null, timer = 0;
+  const signed = (v, d = 2) => `<span class="${tone(v)}">${sg(v, d)}</span>`;
+  const delta = (v, d = 2) => (Math.abs(v) < 0.005 ? "" : ` <span class="${tone(v)} dsm">${sg(v, d)}</span>`);
+
+  const params = () => {
+    const p = new URLSearchParams();
+    p.set("home", state.home); p.set("away", state.away);
+    if (state.venue !== "home") p.set("venue", state.venue);
+    if (state.fill !== "auto") p.set("fill", state.fill);
+    for (const k of ["home", "away"]) {
+      if (state.set[k].size) p.set(`${k}_minutes`, [...state.set[k]].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(","));
+      if (state.names[k].length) p.set(`${k}_out`, state.names[k].join(","));
+    }
+    if (asOf) p.set("date", asOf);
+    return p;
+  };
+  const writeHash = () => history.replaceState(null, "", `#/matchup?${params().toString().replaceAll("%3A", ":").replaceAll("%2C", ",")}`);
+
+  async function refresh() {
+    ctrl?.abort();
+    ctrl = new AbortController();
+    const mine = ctrl;
+    writeHash();
+    try {
+      const r = await fetch(`/api/matchup?${params()}`, { signal: mine.signal });
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || r.status);
+      if (mine !== ctrl) return;
+      data = body;
+      for (const k of ["home", "away"]) {
+        if (!state.names[k].length) continue;
+        // Names from the link are now ids: keep the outs, drop the names.
+        for (const p of data[k].players) if (p.set && !state.set[k].has(p.id)) state.set[k].set(p.id, p.min);
+        state.names[k] = [];
+      }
+      paint();
+      writeHash();
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      $("mu-model").innerHTML = `<p class="neg">${esc(err.message)}</p>`;
+    }
+  }
+  const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 70); };
+
+  const favText = (p, home, away) => (p >= 0.5 ? `${home} ${(p * 100).toFixed(1)}%` : `${away} ${((1 - p) * 100).toFixed(1)}%`);
+  const line = (m, home, away) => (Math.abs(m) < 0.05 ? "PICK" : `${m > 0 ? home : away} −${Math.abs(m).toFixed(1)}`);
+
+  function paint() {
+    const d = data, h = d.home.team, a = d.away.team, s = d.scenario, b = d.baseline;
+    g("away-team").textContent = d.away.name; g("home-team").textContent = d.home.name;
+    for (const k of ["home", "away"]) g(`${k}-net`).innerHTML = `Net ${sg(d[k].net)}${d[k].change ? ` (${sg(d[k].change)})` : ""} · #${d[k].rank}`;
+    g("fav").innerHTML = `<span class="w">${favText(s.wp, h, a)}</span>`;
+    g("where").innerHTML = d.venue === "neutral" ? `<span class="dim">Neutral Floor</span>` : `<span class="dim">${a} @ ${h}</span>`;
+    g("bar-a").style.width = `${(1 - s.wp) * 100}%`; g("bar-a").textContent = `${a} ${Math.round((1 - s.wp) * 100)}%`;
+    g("bar-h").style.width = `${s.wp * 100}%`; g("bar-h").textContent = `${h} ${Math.round(s.wp * 100)}%`;
+    g("bar-base").style.left = `${(1 - b.wp) * 100}%`;
+    g("bar-base").hidden = Math.abs(d.delta.wp) < 0.0005;
+    g("wp-label").textContent = `${h} WIN %`;
+    g("wp").textContent = `${(s.wp * 100).toFixed(1)}%`;
+    g("spread").textContent = line(s.margin, h, a);
+    g("range").textContent = `${h} ${sg(s.range[0], 0)} to ${sg(s.range[1], 0)}`;
+    g("dwp").innerHTML = Math.abs(d.delta.wp) < 0.0005 ? `<span class="dim">Baseline</span>` : `${h} <span class="${tone(d.delta.wp)}">${sg(d.delta.wp * 100, 1)}</span> <span class="dim">pts</span>`;
+    g("dspread").innerHTML = Math.abs(d.delta.margin) < 0.05 ? `<span class="dim">Was ${line(b.margin, h, a)}</span>` : `<span class="${tone(d.delta.margin)}">${h} ${sg(d.delta.margin, 1)}</span> <span class="dim">· Was ${line(b.margin, h, a)}</span>`;
+    paintSide("away"); paintSide("home");
+    const m = d.model;
+    $("mu-model").innerHTML = `<p><b>Win %</b> = Φ((${fx(m.hca, 2)} + ${fx(m.slope, 2)} × diff) / ${fx(m.sigma, 2)}) · <b>Spread</b> = ${fx(m.margin_hca, 2)} + ${fx(m.margin_slope, 2)} × diff · diff = ${h} net − ${a} net = <b class="w">${sg(s.diff)}</b> <span class="dim">(baseline ${sg(b.diff)})</span></p>
+      <ul>${m.assumptions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  }
+
+  function paintSide(k) {
+    const d = data[k], el = panel(k), set = state.set[k];
+    f(k, "title").innerHTML = `<a href="#/teams/${d.team}">${d.team}</a> ${esc(d.name)} <span class="dim">${k === "home" ? (data.venue === "home" ? "Home" : "") : data.venue === "home" ? "Away" : ""}</span>`;
+    const assigned = d.assigned;
+    f(k, "assigned").innerHTML = Math.abs(assigned - 240) < 0.5 ? `240 / 240 Min` : `<span class="neg">${fx(assigned)} / 240 Min · Scaled</span>`;
+    f(k, "o").innerHTML = signed(d.o) + delta(d.o - d.base.o);
+    f(k, "d").innerHTML = signed(d.d) + delta(d.d - d.base.d);
+    f(k, "net").innerHTML = signed(d.net) + delta(d.change);
+    f(k, "rank").innerHTML = `#${d.rank}${d.rank !== d.base.rank ? ` <span class="dim dsm">was #${d.base.rank}</span>` : ""}`;
+    el.querySelector(`[data-reset]`).disabled = !set.size;
+    const tbody = f(k, "rows");
+    if (tbody.dataset.team !== d.team) {
+      tbody.dataset.team = d.team;
+      const row = (p) => `<tr data-pid="${p.id}"><td class="l w nm"><a href="#/player/${p.id}">${esc(p.name)}</a>${p.starts >= 3 ? ` <span class="dim">S</span>` : ""}</td>
+        <td><button type="button" class="io" data-io="${p.id}"></button></td>
+        <td class="l rng"><input type="range" min="0" max="48" step="0.5" data-mr="${p.id}" aria-label="${esc(p.name)} minutes"></td>
+        <td><input class="mi" type="number" inputmode="decimal" min="0" max="48" step="1" data-mi="${p.id}" aria-label="${esc(p.name)} minutes"></td>
+        <td class="dim hide-sm">${fx(p.base)}</td><td class="hide-sm ${tone(p.avpm)}">${sg(p.avpm)}</td><td class="big" data-imp></td><td class="hide-sm" data-chg></td></tr>`;
+      const playing = d.players.filter((p) => p.base > 0), bench = d.players.filter((p) => !(p.base > 0));
+      tbody.innerHTML = playing.map(row).join("") + (bench.length ? `<tr class="div"><td class="l dim" colspan="8">Outside The Rotation</td></tr>${bench.map(row).join("")}` : "");
+    }
+    for (const p of d.players) {
+      const tr = tbody.querySelector(`tr[data-pid="${p.id}"]`);
+      const out = p.min === 0;
+      tr.classList.toggle("off", out && p.base > 0);
+      const io = tr.querySelector("[data-io]");
+      io.textContent = out ? (p.base > 0 ? "Out" : "Add") : "In";
+      io.className = `io ${out ? (p.base > 0 ? "out" : "add") : "in"}`;
+      io.title = out ? (p.base > 0 ? "Bring him back" : "Put him in the rotation") : "Rule him out";
+      const mr = tr.querySelector("[data-mr]"), mi = tr.querySelector("[data-mi]");
+      if (document.activeElement !== mr) mr.value = p.min;
+      mr.style.setProperty("--fill", `${(p.min / 48) * 100}%`);
+      mr.style.setProperty("--base", `${(p.base / 48) * 100}%`);
+      if (document.activeElement !== mi) mi.value = p.min > 0 ? p.min.toFixed(1) : "";
+      mi.placeholder = p.base > 0 ? "OUT" : "–";
+      mi.classList.toggle("set", set.has(p.id));
+      const imp = tr.querySelector("[data-imp]"); imp.textContent = sg(p.impact); imp.className = `big ${tone(p.impact)}`;
+      const chg = tr.querySelector("[data-chg]"); chg.textContent = Math.abs(p.change) < 0.005 ? "" : sg(p.change); chg.className = `hide-sm ${tone(p.change)}`;
+    }
+    drawChart(f(k, "chart"), d);
+  }
+
+  function drawChart(el, d) {
+    if (!d.chart) { el.innerHTML = `<p class="msg">No minute-by-minute data for this season.</p>`; return; }
+    const names = new Map(d.players.map((p) => [p.id, p]));
+    const NAME_W = 112, ROW = 18, top = 18, w = Math.max(300, el.clientWidth - 16), h = top + d.chart.length * ROW + 4;
+    const X = (m) => NAME_W + (m / 48) * (w - NAME_W - 4);
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Expected rotation chart">`;
+    d.chart.forEach((r, i) => {
+      const y = top + i * ROW, p = names.get(r.id);
+      s += `<text class="nm" x="2" y="${y + ROW / 2}" dy="0.32em">${esc(surname(p.name).slice(0, 11))}</text><text x="${NAME_W - 8}" y="${y + ROW / 2}" dy="0.32em" text-anchor="end">${fx(p.min, 0)}</text>`;
+      r.share.forEach((v, m) => { if (v >= 0.08) s += `<rect class="cell" data-r="${i}" data-m="${m}" x="${X(m)}" y="${y + 2}" width="${Math.max(1, X(1) - X(0) - 1)}" height="${ROW - 4}" fill="var(--amb)" fill-opacity="${(0.08 + 0.92 * v).toFixed(2)}"/>`; });
+    });
+    for (let qtr = 0; qtr < 4; qtr++) s += `<line class="season" x1="${X(qtr * 12)}" x2="${X(qtr * 12)}" y1="${top - 2}" y2="${h}"/><text x="${X(qtr * 12 + 6)}" y="${top - 5}" text-anchor="middle">Q${qtr + 1}</text>`;
+    el.innerHTML = s + "</svg>";
+    const svg = el.querySelector("svg");
+    svg.addEventListener("pointermove", (e) => {
+      const c = e.target.closest?.("rect.cell");
+      if (!c) return hideTip();
+      const r = d.chart[+c.dataset.r], m = +c.dataset.m;
+      showTip(`<b>${esc(names.get(r.id).name)}</b><span><i>${gameClock(m * 60)}</i>${Math.round(r.share[m] * 100)}% On Floor</span>`, e);
+    });
+    svg.addEventListener("pointerleave", hideTip);
+  }
+
+  // Editing: a minute set (0 = out) is locked; in Auto Fill everyone else fills the 240.
+  const clamp = (v) => Math.min(48, Math.max(0, v));
+  const setMin = (k, id, m) => { state.set[k].set(id, clamp(m)); soon(); };
+  for (const k of ["home", "away"]) {
+    const el = panel(k);
+    el.addEventListener("input", (e) => {
+      const id = +(e.target.dataset.mr || e.target.dataset.mi);
+      const v = parseFloat(e.target.value);
+      if (!id || !Number.isFinite(v)) return;
+      const tr = e.target.closest("tr");
+      if (e.target.dataset.mr) { tr.querySelector("[data-mi]").value = String(v); e.target.style.setProperty("--fill", `${(v / 48) * 100}%`); }
+      setMin(k, id, v);
+    });
+    el.addEventListener("change", (e) => {
+      const id = +e.target.dataset.mi;
+      if (id && e.target.value.trim() === "") setMin(k, id, 0);
+    });
+    el.addEventListener("click", (e) => {
+      const io = e.target.closest("[data-io]"), reset = e.target.closest("[data-reset]");
+      if (reset) { state.set[k].clear(); soon(); return; }
+      if (!io || !data) return;
+      const p = data[k].players.find((x) => x.id === +io.dataset.io);
+      if (p.min > 0) setMin(k, p.id, 0);
+      else if (p.base > 0 && state.fill === "auto") { state.set[k].delete(p.id); soon(); }
+      else setMin(k, p.id, p.base > 0 ? p.base : 12);
+    });
+  }
+  const pickTeam = (k, t) => {
+    const other = k === "home" ? "away" : "home";
+    if (t === state[other]) [state[other], state.set[other], state.names[other]] = [state[k], state.set[k], state.names[k]];
+    state[k] = t; state.set[k] = new Map(); state.names[k] = [];
+    $("mu-home").value = state.home; $("mu-away").value = state.away;
+    refresh();
+  };
+  $("mu-home").addEventListener("change", (e) => pickTeam("home", e.target.value));
+  $("mu-away").addEventListener("change", (e) => pickTeam("away", e.target.value));
+  $("mu-swap").addEventListener("click", () => {
+    [state.home, state.away] = [state.away, state.home];
+    [state.set.home, state.set.away] = [state.set.away, state.set.home];
+    [state.names.home, state.names.away] = [state.names.away, state.names.home];
+    $("mu-home").value = state.home; $("mu-away").value = state.away;
+    refresh();
+  });
+  onTabs("mu-venue", (v) => { state.venue = v; refresh(); });
+  onTabs("mu-fill", (v) => {
+    // Switching to Manual keeps every player where he is now; back to Auto keeps only
+    // the minutes you set.
+    if (v === "manual" && data) for (const k of ["home", "away"]) for (const p of data[k].players) if (state.set[k].has(p.id) || Math.abs(p.min - p.base) > 0.05) state.set[k].set(p.id, p.min);
+    state.fill = v; refresh();
+  });
+  $("mu-reset").addEventListener("click", () => { state.set = { home: new Map(), away: new Map() }; state.names = { home: [], away: [] }; refresh(); });
+  resizers = [() => data && (drawChart(f("home", "chart"), data.home), drawChart(f("away", "chart"), data.away))];
+  await refresh();
+  tonight();
+}
+
+// Tonight's games, one tap each into the playground. Quietly absent if the live feed is.
+async function tonight() {
+  const el = document.getElementById("mu-tonight");
+  if (!el || asOf) return;
+  try {
+    const games = (await Promise.race([api("/games"), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 4000))])).games.filter((x) => x.status === 1);
+    if (!games.length || !document.body.contains(el)) return;
+    el.innerHTML = `Tonight: ${games.map((x) => `<a href="#/matchup?home=${x.home.team}&away=${x.away.team}">${x.away.team} @ ${x.home.team}</a>`).join(" ")}`;
+    el.hidden = false;
+  } catch { /* no live feed here */ }
+}
 
 // -------------------------------------------------------------------- router
 const routes = [
@@ -1314,10 +1574,11 @@ const routes = [
   [/^#\/games(?:\?(.*))?$/, gamesView, "games"],
   [/^#\/game\/(\d{10})(?:\/([a-z]+))?$/, gameView, "games"],
   [/^#\/film(?:\?(.*))?$/, filmView, "film"],
+  [/^#\/matchup(?:\?(.*))?$/, matchupView, "matchup"],
   [/^#\/api$/, apiView, "api"],
 ];
 // Pages that follow the night picked at the top (asOf), and carry it in their address.
-const DATED = /^#?\/?(?:$|\?|player\/|teams|games)/;
+const DATED = /^#?\/?(?:$|\?|player\/|teams|games|matchup)/;
 const withDate = (hash, d) => {
   const [path, qs = ""] = hash.split("?");
   const q = new URLSearchParams(qs);
