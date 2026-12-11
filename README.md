@@ -309,7 +309,10 @@ RAPM, Method and API are linked from the footer.
   page with tabs:
   - **Overview:** the win probability chart (the model and both markets through the game,
     each line switchable, the play under the cursor), the score by quarter, leaders, who's
-    out and what it costs, and the biggest swings.
+    out and what it costs, and the biggest swings. Before tip-off it is both teams'
+    rotations instead, editable: rule a player out or back in, or drag his minutes, and
+    the win probability and spread at the top move with them (the rest of the rotation
+    fills the 240).
   - **Players** (box scores with AvPM; before tip-off, expected minutes), **Play-By-Play**
     (all, scoring or the big swings), **Team Stats** and **Odds** (model against Kalshi and
     Polymarket, now and pregame, with volume).
