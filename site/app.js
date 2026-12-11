@@ -1015,6 +1015,9 @@ const statusText = (g) => {
 // Seconds since tip-off as a game clock.
 const clockAt = (t) => (t >= 2880 ? clockText(5 + Math.floor((t - 2880) / 300), 300 - ((t - 2880) % 300)) : clockText(Math.min(4, 1 + Math.floor(t / 720)), t >= 2880 ? 0 : 720 - (t % 720)));
 
+// Games has two tabs: the day's scores and the win probability playground.
+const gamesTabs = (cur) => pageTabs("#/games", [["scores", "Scores"], ["playground", "Playground"]], cur);
+
 async function gamesView(query = "") {
   const params = new URLSearchParams(query);
   const data = await api("/games", { date: params.get("date") || asOf });
@@ -1040,7 +1043,7 @@ async function gamesView(query = "") {
         <td class="l dim hide-sm">${esc(g.tv.join(", "))}</td></tr>`;
     }).join("");
     const title = day(d.date, { weekday: "short", month: "short", day: "numeric" });
-    app.innerHTML = `<section class="p"><h2>Games · ${title} ${info("Win % uses the rotation model when live inputs are available before the final five minutes of regulation; otherwise it uses AvPM, score and clock. Kalshi and Polymarket are each market's price for the same team.")}
+    app.innerHTML = `${gamesTabs("scores")}<section class="p"><h2>Games · ${title} ${info("Win % uses the rotation model when live inputs are available before the final five minutes of regulation; otherwise it uses AvPM, score and clock. Kalshi and Polymarket are each market's price for the same team.")}
       <span class="ctl">${nav(d.prev, "‹ Prev")}${d.date !== d.today ? nav(d.today, "Today") : ""}${nav(d.next, "Next ›")}</span></h2>
       <div class="scroll"><table class="t games"><thead><tr><th class="l"></th><th class="l">Away</th><th></th><th></th><th class="l">Home</th><th></th>
         <th class="l">Win %</th><th class="l hide-sm"></th><th>Kalshi</th><th>Poly</th><th class="hide-sm" title="Expected final margin, home team">Spread</th><th class="l hide-sm">TV</th></tr></thead>
@@ -1077,7 +1080,7 @@ async function gameView(id, tab = "overview") {
     const rows = [g.away, g.home].flatMap((s) => s.strength.out.map((p) => `<tr><td class="l">${s.team}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td></tr>`));
     const rating = (s) => (s.strength.going_in != null ? "" : `<div><dt>${s.team}</dt><dd><span class="${tone(s.strength.rating)}">${sg(s.strength.rating)}</span>${s.strength.full != null && Math.abs(s.strength.full - s.strength.rating) > 0.005 ? ` <span class="dim">(Full ${sg(s.strength.full)})</span>` : ""}</dd></div>`);
     const outs = (side) => side.strength.out.map((p) => p.id).join(",");
-    const play = `#/matchup?home=${g.home.team}&away=${g.away.team}${outs(g.home) ? `&home_out=${outs(g.home)}` : ""}${outs(g.away) ? `&away_out=${outs(g.away)}` : ""}`;
+    const play = `#/games/playground?home=${g.home.team}&away=${g.away.team}${outs(g.home) ? `&home_out=${outs(g.home)}` : ""}${outs(g.away) ? `&away_out=${outs(g.away)}` : ""}`;
     return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}<span class="ctl"><a class="tabs" href="${play}"><button type="button" tabindex="-1">Playground</button></a></span></h2>
       <dl class="kv one">${rating(g.away)}${rating(g.home)}</dl>
       <table class="t"><tbody>${rows.join("") || `<tr><td class="l dim">${g.actives ? "Nobody From The Rotation" : "Rosters Not Posted Yet"}</td></tr>`}</tbody></table></section>`;
@@ -1256,7 +1259,7 @@ function wpChart(el, g) {
 
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["MATCHUP", "#/matchup"], ["PLAYGROUND", "#/matchup"], ["WIN PROBABILITY", "#/matchup"], ["API", "#/api"]];
+const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["PLAYGROUND", "#/games/playground"], ["WIN PROBABILITY", "#/games/playground"], ["API", "#/api"]];
 let index = null, indexOf = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index && indexOf === asOf) return index;
@@ -1301,7 +1304,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.target.closest("input, select, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
-  const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film", 5: "#/matchup" }[e.key];
+  const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film" }[e.key];
   if (nav) location.hash = nav;
 });
 
@@ -1325,13 +1328,16 @@ async function matchupView(query = "") {
     names: { home: idList(q.get("home_out")), away: idList(q.get("away_out")) },
   };
   if (!abbrs.includes(state.home) || !abbrs.includes(state.away) || state.home === state.away) {
-    [state.home, state.away] = [teams[0].team, teams[1].team];
+    // No teams picked: the day's first game, else the two best teams.
+    const slate = await Promise.race([api("/games", { date: asOf }), new Promise((ok) => setTimeout(ok, 3000))]).catch(() => null);
+    const first = slate?.games?.find((x) => abbrs.includes(x.home.team) && abbrs.includes(x.away.team));
+    [state.home, state.away] = first ? [first.home.team, first.away.team] : [teams[0].team, teams[1].team];
     state.set = { home: new Map(), away: new Map() };
   }
   const opts = (cur) => abbrs.map((t) => `<option value="${t}"${t === cur ? " selected" : ""}>${t} · ${esc(teamName(t))}</option>`).join("");
   const sidePanel = (k) => `<section class="p" id="mus-${k}"><h2><span data-f="title"></span><span class="ctl" data-f="net"></span></h2>
     <table class="t mu"><tbody data-f="rows"></tbody></table></section>`;
-  app.innerHTML = `<section class="p"><h2>Win Probability ${info(MATCHUP_NOTE)}<span class="ctl">${asOfNote()}
+  app.innerHTML = `${gamesTabs("playground")}<section class="p"><h2>Win Probability ${info(MATCHUP_NOTE)}<span class="ctl">${asOfNote()}
       ${tabs("mu-venue", [["home", "Home Court"], ["neutral", "Neutral"]], state.venue)}
       <span class="tabs"><button type="button" id="mu-swap" title="Swap home and away">⇄ Swap</button><button type="button" id="mu-reset">Reset</button></span></span></h2>
     <div class="mu-top">
@@ -1359,7 +1365,7 @@ async function matchupView(query = "") {
     if (asOf) p.set("date", asOf);
     return p;
   };
-  const writeHash = () => history.replaceState(null, "", `#/matchup?${params().toString().replaceAll("%3A", ":").replaceAll("%2C", ",")}`);
+  const writeHash = () => history.replaceState(null, "", `#/games/playground?${params().toString().replaceAll("%3A", ":").replaceAll("%2C", ",")}`);
 
   async function refresh() {
     ctrl?.abort();
@@ -1482,13 +1488,13 @@ const routes = [
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],
   [/^#\/games(?:\?(.*))?$/, gamesView, "games"],
+  [/^#\/games\/playground(?:\?(.*))?$/, matchupView, "games"],
   [/^#\/game\/(\d{10})(?:\/([a-z]+))?$/, gameView, "games"],
   [/^#\/film(?:\?(.*))?$/, filmView, "film"],
-  [/^#\/matchup(?:\?(.*))?$/, matchupView, "matchup"],
   [/^#\/api$/, apiView, "api"],
 ];
 // Pages that follow the night picked at the top (asOf), and carry it in their address.
-const DATED = /^#?\/?(?:$|\?|player\/|teams|games|matchup)/;
+const DATED = /^#?\/?(?:$|\?|player\/|teams|games)/;
 const withDate = (hash, d) => {
   const [path, qs = ""] = hash.split("?");
   const q = new URLSearchParams(qs);
