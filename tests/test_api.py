@@ -60,7 +60,9 @@ def store(tmp_path):
         {"team": "OKC", "o": 1.0, "d": 1.0, "net": 2.0, "wins": 46.0, "roster": []},
     ]))  # fmt: skip
     (data / "teams").mkdir()
-    (data / "teams" / "DEN.json").write_text(json.dumps(build_teams(*season())[1]["AAA"]))
+    pages = build_teams(*season())[1]
+    (data / "teams" / "DEN.json").write_text(json.dumps(pages["AAA"]))
+    (data / "teams" / "OKC.json").write_text(json.dumps(pages["BBB"]))
     # A past season, rated over the whole season.
     past_summary, past_pages = build_teams(*season(), whole_season=True)
     (data / "teams" / "2005-06.json").write_text(
@@ -197,11 +199,13 @@ def test_every_endpoint_answers_and_every_cli_command_renders(store, capsys):
         path = e.path.format(key="jokic", abbr="DEN", clip_id="1", game_id=GAME)
         params = {"q": "jok"} if e.path == "/api/search" else {}
         params = {"q": "SELECT 1"} if e.path == "/api/sql" else params
+        params = {"home": "DEN", "away": "OKC"} if e.path == "/api/matchup" else params
         assert get(store, path, **params)[0] == 200, e.path
     local = ["--db", str(store.db.path), "--clips-db", str(store.clips.path)]
     commands = [["players"], ["player", "jokic"], ["movers"], ["distribution"], ["teams"],
                 ["team", "den"], ["team", "den", "--minutes", "3:30"], ["rotation", "den"],
-                ["rotation", "den", "--usage"], ["sql", "SELECT name FROM players"], ["schema"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
+                ["rotation", "den", "--usage"], ["matchup", "okc", "den", "--home-out", "player 1"],
+                ["matchup", "okc", "den", "--neutral", "--manual", "--away-minutes", "10:30"], ["sql", "SELECT name FROM players"], ["schema"], ["rapm"], ["clips", "jokic"], ["clip", "1"], ["search", "jok"],
                 ["meta"], ["method"], ["endpoints"], ["get", "/api/teams/DEN"]]  # fmt: skip
     for command in commands:
         assert nba_cli([*local, *command]) == 0, command
@@ -259,3 +263,31 @@ def test_a_players_profile_has_his_bio_shots_by_zone_contract_awards_and_moves(s
     assert (
         p["awards"] == [] and p["transactions"] == []
     )  # tables not built yet: empty, not an error
+
+
+def test_matchup_rules_players_out_and_moves_the_game(store):
+    status, base = get(store, "/api/matchup", home="DEN", away="OKC")
+    assert status == 200 and base["delta"] == {"wp": 0, "margin": 0}
+    assert base["baseline"] == base["scenario"] and base["home"]["assigned"] == 240
+
+    status, hurt = get(store, "/api/matchup", home="DEN", away="OKC", home_out="player 1")
+    assert status == 200
+    star = next(p for p in hurt["home"]["players"] if p["id"] == 1)
+    assert star["out"] and star["min"] == 0 and star["set"]
+    assert sum(p["min"] for p in hurt["home"]["players"]) == pytest.approx(240, abs=0.3)
+    assert hurt["scenario"]["wp"] < hurt["baseline"]["wp"] and hurt["delta"]["wp"] < 0
+    assert hurt["delta"]["margin"] < 0 and hurt["home"]["change"] < 0
+    # The same game by id, and on a neutral floor (no home edge for DEN).
+    by_id = get(store, "/api/matchup", home="DEN", away="OKC", home_minutes="1:0")[1]
+    assert by_id["scenario"] == hurt["scenario"]
+    neutral = get(store, "/api/matchup", home="DEN", away="OKC", home_out="1", venue="neutral")[1]
+    assert neutral["scenario"]["wp"] < hurt["scenario"]["wp"] and neutral["model"]["hca"] == 0
+
+
+def test_matchup_refuses_bad_requests(store):
+    assert get(store, "/api/matchup", home="DEN")[0] == 400
+    assert get(store, "/api/matchup", home="DEN", away="den")[0] == 400
+    assert get(store, "/api/matchup", home="DEN", away="OKC", venue="moon")[0] == 400
+    assert get(store, "/api/matchup", home="DEN", away="OKC", fill="magic")[0] == 400
+    assert get(store, "/api/matchup", home="DEN", away="OKC", home_out="nobody")[0] == 400
+    assert get(store, "/api/matchup", home="DEN", away="XYZ")[0] == 404

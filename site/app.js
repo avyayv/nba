@@ -1111,9 +1111,9 @@ async function gameView(id, tab = "overview") {
     const mkt = (k) => (o[k]?.price == null ? "–" : `<a href="${esc(o[k].url)}" target="_blank" rel="noopener">${fav(o[k].price, g)}</a>`);
     return `<section class="p scoreboard">${side(g.away)}<div class="mid"><div class="score">${score}</div><div class="${live ? "amb" : "dim"}">${g.status === 1 ? day(g.date, { weekday: "short", month: "short", day: "numeric" }) : statusText(g)}${g.arena ? ` · ${esc(g.arena)}` : ""}</div></div>${side(g.home, true)}
       <dl class="kv strip five">
-        <div><dt>WIN % ${info(g.wp.model === "rotation-turnover" ? "Live rotation forecast: projected minutes, availability, fouls, possession, score and clock." : "AvPM of the active players, the score and the clock.")}</dt><dd>${fav(g.wp.now, g)}</dd></div>
+        <div><dt id="g-wpl">WIN % ${info(g.wp.model === "rotation-turnover" ? "Live rotation forecast: projected minutes, availability, fouls, possession, score and clock." : "AvPM of the active players, the score and the clock.")}</dt><dd id="g-wp">${fav(g.wp.now, g)}</dd></div>
         <div><dt>KALSHI</dt><dd>${mkt("kalshi")}</dd></div><div><dt>POLYMARKET</dt><dd>${mkt("polymarket")}</dd></div>
-        <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div>
+        <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd id="g-spread">${spread(g.wp.expected_margin, g)}</dd></div>
       </dl></section>`;
   };
 
@@ -1150,7 +1150,7 @@ async function gameView(id, tab = "overview") {
     if (tab === "plays") return playsPanel();
     if (tab === "stats") return `<div class="grid"><div class="stack">${teamStats()}</div><div class="stack">${lineScore()}</div></div>`;
     if (tab === "odds") return odds();
-    if (pre) return `<div class="grid"><div class="stack">${rosters()}</div><div class="stack">${out()}</div></div>`;
+    if (pre) return `<div id="whatif"></div>`;
     return `${chartPanel()}<div class="grid"><div class="stack">${lineScore()}${leaders()}</div><div class="stack">${out()}${swings()}</div></div>`;
   };
   const paint = () => {
@@ -1171,6 +1171,28 @@ async function gameView(id, tab = "overview") {
       });
     } else resizers = [];
     if (document.getElementById("pfilter")) onTabs("pfilter", (v) => { filter = v; document.getElementById("plays").innerHTML = playRows(filter); });
+    const slot = document.getElementById("whatif");
+    if (slot) rotationEditor(slot, editing(), showWhatIf);
+  };
+  // Pregame what-ifs: start from tonight's rotations (who is out, who is back) and keep
+  // the edits across the page's refreshes; adopt new injury news if nothing was edited.
+  let ed = null;
+  const tonight = (s) => new Map([...s.strength.out.map((p) => [p.id, 0]), ...(s.strength.back || []).map((p) => [p.id, p.min])]);
+  const editing = () => {
+    const start = { home: tonight(g.home), away: tonight(g.away) };
+    if (!ed) ed = { home: g.home.team, away: g.away.team, start, set: { home: new Map(start.home), away: new Map(start.away) }, data: null };
+    for (const k of ["home", "away"]) {
+      if (sameSet(ed.set[k], ed.start[k])) ed.set[k] = new Map(start[k]);
+      ed.start[k] = start[k];
+    }
+    return ed;
+  };
+  const showWhatIf = (d, changed) => {
+    const wpEl = document.getElementById("g-wp"), spEl = document.getElementById("g-spread"), label = document.getElementById("g-wpl");
+    if (!wpEl) return;
+    wpEl.innerHTML = changed ? `<span class="amb">${fav(d.scenario.wp, g)}</span> <span class="dim dsm">was ${fav(g.wp.pregame, g)}</span>` : fav(g.wp.now, g);
+    spEl.innerHTML = changed ? `<span class="amb">${spread(d.scenario.margin, g)}</span> <span class="dim dsm">was ${spread(g.wp.expected_margin, g)}</span>` : spread(g.wp.expected_margin, g);
+    label.firstChild.textContent = changed ? "WHAT IF " : "WIN % ";
   };
   paint();
   if (g.status !== 3) {
@@ -1302,6 +1324,111 @@ addEventListener("keydown", (e) => {
   const nav = { 1: "#/", 2: "#/teams", 3: "#/games", 4: "#/film" }[e.key];
   if (nav) location.hash = nav;
 });
+
+// ------------------------------------------------------------- what-if rotations
+// On a game's pregame page: each team's expected rotation, editable. Rule a player out
+// (or back in) or drag his minutes, and everyone else in the rotation fills the 240.
+// Every number comes from /api/matchup (nba/web/matchup.py), the same math as the
+// pregame win probability, so an untouched rotation shows exactly tonight's numbers.
+// ed: { home, away, start: {home, away} (tonight's set minutes), set: {home, away},
+// data } survives the page's refreshes.
+const sameSet = (a, b) => a.size === b.size && [...a].every(([id, m]) => b.has(id) && Math.abs(b.get(id) - m) < 0.05);
+
+function rotationEditor(el, ed, onResult) {
+  const panel = (k) => `<section class="p" data-side="${k}"><h2><span data-f="title"></span><span class="ctl"><span data-f="net"></span><span class="tabs"><button type="button" data-reset>Reset</button></span></span></h2>
+    <table class="t mu"><tbody data-f="rows"></tbody></table></section>`;
+  el.innerHTML = `<div class="grid two">${panel("away")}${panel("home")}</div>`;
+  const side = (k) => el.querySelector(`[data-side="${k}"]`);
+  const f = (k, name) => side(k).querySelector(`[data-f="${name}"]`);
+  let ctrl = null, timer = 0;
+
+  const query = () => {
+    const p = new URLSearchParams({ home: ed.home, away: ed.away });
+    for (const k of ["home", "away"]) if (ed.set[k].size) p.set(`${k}_minutes`, [...ed.set[k]].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(","));
+    return p;
+  };
+  async function refresh() {
+    ctrl?.abort();
+    const mine = (ctrl = new AbortController());
+    try {
+      const r = await fetch(`/api/matchup?${query()}`, { signal: mine.signal });
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || r.status);
+      if (mine !== ctrl || !document.body.contains(el)) return;
+      ed.data = body;
+      paint();
+    } catch (err) {
+      if (err.name !== "AbortError") el.querySelector("[data-f=title]").innerHTML = `<span class="neg">${esc(err.message)}</span>`;
+    }
+  }
+  const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 70); };
+
+  function paint() {
+    for (const k of ["away", "home"]) paintSide(k);
+    onResult(ed.data, !sameSet(ed.set.home, ed.start.home) || !sameSet(ed.set.away, ed.start.away));
+  }
+  function paintSide(k) {
+    const d = ed.data[k], set = ed.set[k], start = ed.start[k];
+    const shown = d.players.filter((p) => p.base > 0 || p.min > 0 || start.has(p.id));
+    const edited = !sameSet(set, start);
+    f(k, "title").innerHTML = `${esc(d.name)} <span class="dim">${k === "home" ? "Home" : "Away"}</span>`;
+    f(k, "net").innerHTML = `Rating <b class="${tone(d.net)}">${sg(d.net)}</b>`;
+    side(k).querySelector("[data-reset]").disabled = !edited;
+    const tbody = f(k, "rows");
+    if (tbody.dataset.team !== d.team) {
+      tbody.dataset.team = d.team;
+      // Tonight's order: who plays most first, anyone out at the bottom.
+      const order = [...shown].sort((a, b) => (b.min > 0) - (a.min > 0) || b.min - a.min || b.base - a.base);
+      tbody.innerHTML = order.map((p) => `<tr data-pid="${p.id}"><td class="l w nm"><a href="#/player/${p.id}">${esc(p.name)}</a></td>
+        <td><button type="button" class="io" data-io="${p.id}"></button></td>
+        <td class="l rng"><input type="range" min="0" max="48" step="0.5" data-mr="${p.id}" aria-label="${esc(p.name)} minutes"></td>
+        <td><input class="mi" type="number" inputmode="decimal" min="0" max="48" step="1" data-mi="${p.id}" aria-label="${esc(p.name)} minutes"></td></tr>`).join("");
+    }
+    for (const p of shown) {
+      const tr = tbody.querySelector(`tr[data-pid="${p.id}"]`);
+      if (!tr) continue;
+      const out = p.min === 0;
+      tr.classList.toggle("off", out);
+      const io = tr.querySelector("[data-io]");
+      io.textContent = out ? "Out" : "In";
+      io.className = `io ${out ? "out" : "in"}`;
+      io.title = out ? "Bring him back" : "Rule him out";
+      const mr = tr.querySelector("[data-mr]"), mi = tr.querySelector("[data-mi]");
+      if (document.activeElement !== mr) mr.value = p.min;
+      mr.style.setProperty("--fill", `${(p.min / 48) * 100}%`);
+      const usual = p.base || start.get(p.id) || 0;
+      mr.style.setProperty("--base", `${(usual / 48) * 100}%`);
+      if (document.activeElement !== mi) mi.value = out ? "" : Math.round(p.min);
+      mi.placeholder = "–";
+      mi.classList.toggle("set", set.has(p.id) && set.get(p.id) !== start.get(p.id));
+    }
+  }
+
+  const setMin = (k, id, m) => { ed.set[k].set(id, Math.min(48, Math.max(0, m))); soon(); };
+  for (const k of ["home", "away"]) {
+    const s = side(k);
+    s.addEventListener("input", (e) => {
+      const id = +(e.target.dataset.mr || e.target.dataset.mi), v = parseFloat(e.target.value);
+      if (!id || !Number.isFinite(v)) return;
+      if (e.target.dataset.mr) { e.target.closest("tr").querySelector("[data-mi]").value = Math.round(v); e.target.style.setProperty("--fill", `${(v / 48) * 100}%`); }
+      setMin(k, id, v);
+    });
+    s.addEventListener("change", (e) => { const id = +e.target.dataset.mi; if (id && e.target.value.trim() === "") setMin(k, id, 0); });
+    s.addEventListener("click", (e) => {
+      if (e.target.closest("[data-reset]")) { ed.set[k] = new Map(ed.start[k]); soon(); return; }
+      const io = e.target.closest("[data-io]");
+      if (!io || !ed.data) return;
+      const p = ed.data[k].players.find((x) => x.id === +io.dataset.io);
+      if (p.min > 0) return setMin(k, p.id, 0);
+      // Back in: his usual minutes, the rest of the rotation making room.
+      const usual = ed.start[k].get(p.id) || p.base || 12;
+      if (p.base > 0 && !(ed.start[k].get(p.id) > 0)) ed.set[k].delete(p.id); else ed.set[k].set(p.id, usual);
+      soon();
+    });
+  }
+  if (ed.data && ed.data.home.team === ed.home && ed.data.away.team === ed.away) paint();
+  refresh();
+}
 
 // -------------------------------------------------------------------- router
 const routes = [

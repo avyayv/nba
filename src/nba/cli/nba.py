@@ -137,6 +137,36 @@ def _game_text(d: dict) -> str:
     return "\n".join(head)
 
 
+def _matchup_text(d: dict) -> str:
+    h, a, now, base, delta = d["home"], d["away"], d["scenario"], d["baseline"], d["delta"]
+    where = "neutral floor" if d["venue"] == "neutral" else f"at {h['team']}"
+    out = [
+        f"{a['team']} vs {h['team']}, {where}   {h['team']} win probability {_pct(now['wp'])}"
+        f" (baseline {_pct(base['wp'])}, {sg(100 * delta['wp'], 1)} pts)",
+        f"Expected margin {h['team']} {sg(now['margin'], 1)} (baseline {sg(base['margin'], 1)}),"
+        f" 80% range {sg(now['range'][0], 1)} to {sg(now['range'][1], 1)}",
+    ]
+    for side in (a, h):
+        b = side["base"]
+        out += [
+            "",
+            f"{side['name']}  Net {sg(side['net'])} (baseline {sg(b['net'])}, "
+            f"{sg(side['change'])})  Off {sg(side['o'])}  Def {sg(side['d'])}  "
+            f"#{side['rank']}",
+        ]
+        rows = [
+            {**p, "delta": p["min"] - p["base"], "status": "OUT" if p["out"] else ""}
+            for p in side["players"]
+            if p["min"] > 0 or p["base"] > 0
+        ]
+        cols = [("name", "Player"), ("status", ""), ("base", "Base"), ("min", "Min"),
+                ("delta", "+/-"), ("avpm", "AvPM"), ("impact", "Team Pts"),
+                ("change", "Change")]  # fmt: skip
+        out.append(table(rows, cols, {**SIGNED, "delta": lambda v: sg(v, 1),
+                                      "change": sg}))  # fmt: skip
+    return "\n".join(out)
+
+
 def _team_text(d: dict) -> str:
     rec = d.get("record") or {}
     head = f"{d['name']}  #{d['rank']}  Net {sg(d['net'])}  Off {sg(d['o'])}  Def {sg(d['d'])}"
@@ -412,6 +442,39 @@ def _commands() -> dict:
                 {"minutes": a.minutes, "season": a.season, "date": a.date},
             ),
             lambda d, a: _team_text(d),
+        ),
+        "matchup": (
+            "win probability playground: two rotations, players out, minutes set",
+            lambda p: (
+                p.add_argument("away"),
+                p.add_argument("home", help="the home team (the second on a neutral floor)"),
+                p.add_argument("--neutral", action="store_true", help="no home-court edge"),
+                p.add_argument(
+                    "--manual",
+                    action="store_true",
+                    help="only players set move (else the rest fill the minutes)",
+                ),
+                p.add_argument("--home-out", help="players out, e.g. doncic,reaves"),
+                p.add_argument("--away-out"),
+                p.add_argument("--home-minutes", help="player:minutes pairs, e.g. reaves:34"),
+                p.add_argument("--away-minutes"),
+                p.add_argument("--date", help=AS_OF),
+            ),  # fmt: skip
+            lambda a: (
+                "/api/matchup",
+                {
+                    "home": a.home,
+                    "away": a.away,
+                    "venue": "neutral" if a.neutral else None,
+                    "fill": "manual" if a.manual else None,
+                    "home_out": a.home_out,
+                    "away_out": a.away_out,
+                    "home_minutes": a.home_minutes,
+                    "away_minutes": a.away_minutes,
+                    "date": a.date,
+                },
+            ),  # fmt: skip
+            lambda d, a: _matchup_text(d),
         ),
         "rotation": (
             "who was on the floor when, one game (or --usage for the season)",

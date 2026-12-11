@@ -309,3 +309,29 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .t.cols { table-layout: fixed; width: 100%; }
 .t.cols td.l, .t.cols th.l { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .t.cols { table-layout: auto; } .t.cols col { width: auto !important; } }
+
+/* What-if rotations on a pregame game page */
+.dsm { font-size: 11px; font-weight: 400; }
+.p > h2 .ctl b { font-weight: 600; }
+.t.mu td { padding-top: 2px; padding-bottom: 2px; }
+.t.mu td.nm { width: 1%; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.t.mu tr.off td.nm, .t.mu tr.off td.nm a { color: var(--dim); text-decoration: line-through; text-decoration-color: var(--neg); }
+.io { all: unset; box-sizing: border-box; cursor: pointer; width: 4.2ch; text-align: center; font-size: 11px; font-weight: 600; line-height: 16px; border: 1px solid; text-transform: uppercase; }
+.io.in { color: var(--dim); border-color: var(--line); }
+.io.in:hover { background: var(--neg); border-color: var(--neg); color: #000; }
+.io.out { background: var(--neg); border-color: var(--neg); color: #000; }
+.io.out:hover { background: var(--pos); border-color: var(--pos); }
+.io:focus-visible { outline: 1px solid var(--amb); outline-offset: 1px; }
+.t.mu td.rng { width: 100%; padding-left: 4px; padding-right: 4px; }
+/* The range is a bar: amber to his minutes, a white tick at his usual minutes. */
+.t.mu input[type="range"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 80px; height: 16px; margin: 0; background: linear-gradient(to right, transparent calc(var(--base, -9%) - 1px), var(--w) calc(var(--base, -9%) - 1px) calc(var(--base, -9%) + 1px), transparent calc(var(--base, -9%) + 1px)), linear-gradient(to right, var(--amb-dim) 0 var(--fill, 0%), #161616 var(--fill, 0%) 100%); border: 1px solid var(--line); cursor: ew-resize; }
+.t.mu input[type="range"]:hover { border-color: var(--amb-dim); }
+.t.mu input[type="range"]:focus { outline: none; border-color: var(--amb); }
+.t.mu input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 6px; height: 16px; background: var(--amb); border: 0; }
+.t.mu input[type="range"]::-moz-range-thumb { width: 6px; height: 16px; background: var(--amb); border: 0; border-radius: 0; }
+.t.mu input[type="range"]::-moz-range-track { background: transparent; }
+.t.mu input.mi { width: 4.5ch; }
+@media (max-width: 640px) {
+  .t.mu td.nm { max-width: 120px; }
+  .t.mu td { padding-left: 4px; padding-right: 4px; }
+}
