@@ -282,8 +282,6 @@ def test_matchup_rules_players_out_and_moves_the_game(store):
     assert by_id["scenario"] == hurt["scenario"]
     neutral = get(store, "/api/matchup", home="DEN", away="OKC", home_out="1", venue="neutral")[1]
     assert neutral["scenario"]["wp"] < hurt["scenario"]["wp"] and neutral["model"]["hca"] == 0
-    # DEN has minute-by-minute usage, so a chart without the player who is out; OKC none.
-    assert 1 not in {r["id"] for r in hurt["home"]["chart"]} and hurt["away"]["chart"] is None
 
 
 def test_matchup_refuses_bad_requests(store):

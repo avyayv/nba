@@ -62,7 +62,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
 | `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `date=2016-01-15` for how things stood that night) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
-| `/api/matchup` | the Win Probability Playground: two teams (`home`, `away`, `venue=neutral`), players out (`home_out=doncic`) or minutes set (`home_minutes=reaves:34`), `fill=manual` to move only what you set; win probability, spread, ratings and an expected rotation chart, before and after |
+| `/api/matchup` | the Win Probability Playground: two teams (`home`, `away`, `venue=neutral`), players out (`home_out=doncic`) or minutes set (`home_minutes=reaves:34`), `fill=manual` to move only what you set; win probability, spread and ratings, before and after |
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/games` | games on a date (`date`, default today): score, clock, win probability, Kalshi and Polymarket odds |
 | `/api/games/{id}` | one game: box score, play-by-play, win probability over the game with both markets alongside, who's out |

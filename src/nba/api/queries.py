@@ -515,7 +515,7 @@ def matchup(
     label, _, base = _team_season(s, "", date)
     all_teams = s.load(f"{base}.json")
     nets = {t["team"]: t["net"] for t in all_teams}
-    sides, usages = {}, {}
+    sides = {}
     for key, abbr, out, minutes in (
         ("home", home, home_out, home_minutes),
         ("away", away, away_out, away_minutes),
@@ -531,11 +531,7 @@ def matchup(
         set_minutes = _parse_minutes(rot, minutes) | _parse_minutes(rot, outs)
         others = [n for t, n in nets.items() if t != abbr]
         sides[key] = {**M.rotation(page, set_minutes, fill, others), "name": team_name(abbr, label)}
-        try:
-            usages[key] = s.load(f"{s.on(date)}rotations/{abbr}.json")["usage"]
-        except NotFound:
-            usages[key] = None
-    result = M.matchup(sides["home"], sides["away"], venue, usages["home"], usages["away"])
+    result = M.matchup(sides["home"], sides["away"], venue)
     return {"season": label, **({"date": date} if date else {}), "fill": fill, **result}
 
 

@@ -134,7 +134,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/matchup",
         "Win probability playground: two teams' rotations (players out, minutes set), the "
         "pregame win probability and spread before and after, each team's off/def/net "
-        "rating, an expected rotation chart, and the model's constants and assumptions.",
+        "rating, and the model's constants and assumptions.",
         Q.matchup,
         (
             ("home", "home team (or the first team, on a neutral floor), e.g. LAL"),

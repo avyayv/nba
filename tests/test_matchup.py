@@ -104,28 +104,4 @@ def test_a_matchup_reports_the_change_from_the_baseline(page):
     assert hurt["baseline"]["diff"] == 0 and hurt["scenario"]["diff"] < 0
     assert hurt["delta"]["wp"] == pytest.approx(hurt["scenario"]["wp"] - hurt["baseline"]["wp"])
     assert hurt["delta"]["margin"] < 0 and hurt["model"]["hca"] == wp.HCA
-    assert hurt["home"]["chart"] is None and len(hurt["model"]["assumptions"]) >= 5
-
-
-def test_the_expected_rotation_chart_has_five_on_the_floor_and_each_players_minutes():
-    usage = [
-        {"id": 1, "share": [1.0] * 36 + [0.0] * 12},  # a starter
-        {"id": 2, "share": [0.0] * 12 + [1.0] * 24 + [0.5] * 12},
-        {"id": 3, "share": [0.9] * 48},
-        {"id": 4, "share": [0.6] * 48},
-        {"id": 5, "share": [0.5] * 24 + [0.8] * 24},
-        {"id": 6, "share": [0.0] * 6 + [0.4] * 42},
-        {"id": 7, "share": [1.0] * 48},  # out tonight
-    ]
-    minutes = {1: 34.0, 2: 30.0, 3: 40.0, 4: 30.0, 5: 36.0, 6: 30.0, 7: 0.0, 8: 40.0}  # 8: new
-    chart = M.expected_chart(usage, minutes)
-    grid = np.array([r["share"] for r in chart])
-    assert {r["id"] for r in chart} == set(minutes) - {7}
-    assert grid.min() >= 0 and grid.max() <= 1
-    assert grid.sum(axis=0) == pytest.approx(np.full(48, 5.0), abs=0.05)
-    rows = {r["id"]: sum(r["share"]) for r in chart}
-    assert rows == pytest.approx({k: v for k, v in minutes.items() if v}, abs=0.6)
-    # The starter keeps his shape: on early, off at the end.
-    starter = next(r["share"] for r in chart if r["id"] == 1)
-    assert np.mean(starter[:12]) > np.mean(starter[-12:])
-    assert M.expected_chart(None, minutes) is None and M.expected_chart(usage, {7: 0}) == []
+    assert len(hurt["model"]["assumptions"]) >= 5

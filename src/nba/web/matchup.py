@@ -15,25 +15,15 @@ alike, centred so the average team is zero: the Teams page number.
 The game. The difference of the two ratings goes through ``winprob.pregame`` and
 ``winprob.expected_margin``: the numbers the Games page shows before tip-off. A neutral
 floor drops the home edge from both.
-
-Expected rotation chart. Each player's chance of being on the floor in each of the 48
-minutes: his minute-by-minute usage this season, rescaled (iterative proportional
-fitting) so his row adds up to his minutes and every minute has five players on the
-floor. Players without usage start from an even spread.
 """
 
 from __future__ import annotations
-
-import numpy as np
 
 from nba.algorithms import winprob as wp
 from nba.web.teams import TEAM_MINUTES, fill_minutes, what_if
 
 FILLS = ("auto", "manual")
 VENUES = ("home", "neutral")
-ON_FLOOR = 5
-CHART_ROUNDS = 200
-CHART_FLOOR = 0.02  # every minute is possible for a player in the rotation
 Z80 = 1.2816  # half-width of an 80% interval, in standard deviations
 
 
@@ -119,33 +109,6 @@ def game(home_net: float, away_net: float, venue: str = "home") -> dict:
     }
 
 
-def expected_chart(usage: list[dict] | None, minutes: dict[int, float]) -> list[dict] | None:
-    """Each player's chance of being on the floor in each of the 48 minutes (see the
-    module docstring), for the players with minutes. None without usage data."""
-    if usage is None:
-        return None
-    on = {pid: float(m) for pid, m in minutes.items() if m > 0}
-    if not on:
-        return []
-    profile = {u["id"]: np.asarray(u["share"], dtype=float) for u in usage}
-    grid = np.array(
-        [
-            (profile[pid] if pid in profile and profile[pid].sum() > 0 else np.full(48, m / 48))
-            + CHART_FLOOR
-            for pid, m in on.items()
-        ]
-    )
-    target = np.array(list(on.values()))
-    for _ in range(CHART_ROUNDS):
-        grid *= (target / grid.sum(axis=1))[:, None]
-        np.minimum(grid, 1.0, out=grid)
-        grid *= (ON_FLOOR / grid.sum(axis=0))[None, :]
-        np.minimum(grid, 1.0, out=grid)
-    order = sorted(range(len(on)), key=lambda i: (-round(grid[i, 0], 2), -target[i]))
-    ids = list(on)
-    return [{"id": ids[i], "share": [round(float(x), 2) for x in grid[i]]} for i in order]
-
-
 def model(venue: str) -> dict:
     """The constants behind the numbers, and what the playground assumes."""
     home_court = venue == "home"
@@ -179,13 +142,11 @@ def model(venue: str) -> dict:
     }
 
 
-def matchup(home: dict, away: dict, venue: str = "home", home_usage=None, away_usage=None) -> dict:
+def matchup(home: dict, away: dict, venue: str = "home") -> dict:
     """``home``/``away``: ``rotation()`` results. Adds the game before and after the
-    changes, the change, each team's expected rotation chart and the model."""
+    changes, the change, and the model."""
     base = game(home["base"]["net"], away["base"]["net"], venue)
     now = game(home["net"], away["net"], venue)
-    for side, usage in ((home, home_usage), (away, away_usage)):
-        side["chart"] = expected_chart(usage, {p["id"]: p["min"] for p in side["players"]})
     return {
         "venue": venue,
         "home": home,
