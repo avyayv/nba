@@ -10,9 +10,8 @@ Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in
   on defense, controlling for every teammate and opponent who shared the floor.
 - **Shooting and Profile:** each player's shots by zone (rim, 3–10 ft, 10 ft to the arc,
   threes) against the league, every season; bio, draft, contract, awards and transactions.
-- **Win Probability Playground** (a tab on Games): pick two teams (home or neutral floor), rule players
-  out or drag their minutes, and watch the pregame win probability, spread and each
-  team's offense/defense rating move from the baseline rotation.
+- **What-if rotations:** on a game's pregame page, rule players out or back in, or drag
+  their minutes, and the win probability and spread move with them.
 - **Film Room:** recent ESPN clips, searchable by player, team, play type and date.
   It replaces the old nba-video-website project.
 
@@ -62,7 +61,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |
 | `/api/teams`, `/api/teams/{abbr}` | ratings, records and projections; one team's rotation, on/off, lineups, four factors and games (`minutes=reaves:34` for a what-if, `date=2016-01-15` for how things stood that night) |
 | `/api/rapm` | single-season RAPM (`season`, `q`, `sort`) |
-| `/api/matchup` | the Win Probability Playground: two teams (`home`, `away`, `venue=neutral`), players out (`home_out=doncic`) or minutes set (`home_minutes=reaves:34`), `fill=manual` to move only what you set; win probability, spread and ratings, before and after |
+| `/api/matchup` | what-if rotations for a game (the pregame page uses it): two teams (`home`, `away`, `venue=neutral`), players out (`home_out=doncic`) or minutes set (`home_minutes=reaves:34`), `fill=manual` to move only what you set; win probability, spread and ratings, before and after |
 | `/api/teams/{abbr}/rotations` | rotation chart for one game (`game=2026-11-23`) and minute-by-minute usage for the season |
 | `/api/games` | games on a date (`date`, default today): score, clock, win probability, Kalshi and Polymarket odds |
 | `/api/games/{id}` | one game: box score, play-by-play, win probability over the game with both markets alongside, who's out |

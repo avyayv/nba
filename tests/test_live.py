@@ -183,3 +183,23 @@ def test_live_model_selection_and_fallback(store, tmp_path):  # noqa: F811
         dict(lag=2),
     ]:
         assert predict(**case)["model"] == "score-clock"
+
+
+def test_pregame_what_ifs_start_from_tonights_rotation(store):  # noqa: F811
+    """The pregame page's editable rotations: tonight's outs and returns, sent to
+    /api/matchup unchanged, give exactly the pregame number; then they can move it."""
+    from test_api import get
+
+    g = live(store, status=L.SCHEDULED, star="INACTIVE", back=True).game(GAME)
+    s = g["home"]["strength"]
+    assert s["back"] == [{"id": 3, "name": "Player 3", "min": 34.0}]
+    tonight = ",".join(
+        [f"{p['id']}:0" for p in s["out"]] + [f"{p['id']}:{p['min']}" for p in s["back"]]
+    )
+    status, d = get(store, "/api/matchup", home="DEN", away="OKC", home_minutes=tonight)
+    assert status == 200 and d["scenario"]["wp"] == g["wp"]["pregame"]
+    assert d["scenario"]["margin"] == g["wp"]["expected_margin"]
+    # Bring the star back in (his lock dropped): DEN's chances go up.
+    star_back = ",".join(f"{p['id']}:{p['min']}" for p in s["back"])
+    assert get(store, "/api/matchup", home="DEN", away="OKC", home_minutes=star_back)[1][
+        "scenario"]["wp"] > g["wp"]["pregame"]  # fmt: skip

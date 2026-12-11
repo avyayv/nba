@@ -310,17 +310,8 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .t.cols td.l, .t.cols th.l { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .t.cols { table-layout: auto; } .t.cols col { width: auto !important; } }
 
-/* Win Probability Playground */
-.mu-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px 18px; padding: 14px 8px 8px; }
-.mu-top .tabs select { font-size: 15px; font-weight: 600; color: var(--w); line-height: 26px; max-width: 100%; }
-.mu-top .tabs.r { justify-self: end; }
-.mu-top .mid { text-align: center; text-transform: uppercase; }
-.mu-top .score { color: var(--w); font-size: 40px; font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; }
-.wpbar { position: relative; display: flex; height: 20px; margin: 4px 8px 12px; border: 1px solid var(--line); background: #0b0b0b; font-weight: 600; font-size: 12px; line-height: 18px; white-space: nowrap; }
-.wpbar span { overflow: hidden; padding: 0 6px; transition: width 0.18s ease-out; }
-.wpbar .a { background: #1b2b4a; color: #cfd8ea; }
-.wpbar .h { background: var(--amb); color: #000; text-align: right; }
-.wpbar i { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--w); box-shadow: 0 0 0 1px #000; transition: left 0.18s ease-out; }
+/* What-if rotations on a pregame game page */
+.dsm { font-size: 11px; font-weight: 400; }
 .p > h2 .ctl b { font-weight: 600; }
 .t.mu td { padding-top: 2px; padding-bottom: 2px; }
 .t.mu td.nm { width: 1%; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
@@ -341,11 +332,6 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .t.mu input[type="range"]::-moz-range-track { background: transparent; }
 .t.mu input.mi { width: 4.5ch; }
 @media (max-width: 640px) {
-  .mu-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .mu-top .mid { grid-column: 1 / -1; grid-row: 2; }
-  .mu-top .tabs, .mu-top .tabs select { width: 100%; }
-  .mu-top .tabs select { font-size: 13px; }
-  .mu-top .score { font-size: 32px; }
   .t.mu td.nm { max-width: 120px; }
   .t.mu td { padding-left: 4px; padding-right: 4px; }
 }

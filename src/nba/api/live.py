@@ -229,7 +229,7 @@ class Live:
         try:
             page = self.store.load(f"teams/{team}.json")
         except LookupError:
-            return {"rating": 0.0, "full": None, "out": [], "rotation": []}
+            return {"rating": 0.0, "full": None, "out": [], "back": [], "rotation": []}
         out = [r for r in page["rotation"] if r["min"] > 0 and active is not None
                and r["id"] not in active]  # fmt: skip
         back = [r for r in page["rotation"] if not r["min"] and r.get("base")
@@ -246,6 +246,7 @@ class Live:
             "out": [
                 {"id": r["id"], "name": r["name"], "avpm": r["avpm"], "min": r["min"]} for r in out
             ],  # fmt: skip
+            "back": [{"id": r["id"], "name": r["name"], "min": r["base"]} for r in back],
             "rotation": [
                 {"id": r["id"], "name": r["name"], "min": r["min"], "avpm": by_id[r["id"]]["avpm"]}
                 for r in rotation

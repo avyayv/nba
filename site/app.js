@@ -1015,9 +1015,6 @@ const statusText = (g) => {
 // Seconds since tip-off as a game clock.
 const clockAt = (t) => (t >= 2880 ? clockText(5 + Math.floor((t - 2880) / 300), 300 - ((t - 2880) % 300)) : clockText(Math.min(4, 1 + Math.floor(t / 720)), t >= 2880 ? 0 : 720 - (t % 720)));
 
-// Games has two tabs: the day's scores and the win probability playground.
-const gamesTabs = (cur) => pageTabs("#/games", [["scores", "Scores"], ["playground", "Playground"]], cur);
-
 async function gamesView(query = "") {
   const params = new URLSearchParams(query);
   const data = await api("/games", { date: params.get("date") || asOf });
@@ -1043,7 +1040,7 @@ async function gamesView(query = "") {
         <td class="l dim hide-sm">${esc(g.tv.join(", "))}</td></tr>`;
     }).join("");
     const title = day(d.date, { weekday: "short", month: "short", day: "numeric" });
-    app.innerHTML = `${gamesTabs("scores")}<section class="p"><h2>Games · ${title} ${info("Win % uses the rotation model when live inputs are available before the final five minutes of regulation; otherwise it uses AvPM, score and clock. Kalshi and Polymarket are each market's price for the same team.")}
+    app.innerHTML = `<section class="p"><h2>Games · ${title} ${info("Win % uses the rotation model when live inputs are available before the final five minutes of regulation; otherwise it uses AvPM, score and clock. Kalshi and Polymarket are each market's price for the same team.")}
       <span class="ctl">${nav(d.prev, "‹ Prev")}${d.date !== d.today ? nav(d.today, "Today") : ""}${nav(d.next, "Next ›")}</span></h2>
       <div class="scroll"><table class="t games"><thead><tr><th class="l"></th><th class="l">Away</th><th></th><th></th><th class="l">Home</th><th></th>
         <th class="l">Win %</th><th class="l hide-sm"></th><th>Kalshi</th><th>Poly</th><th class="hide-sm" title="Expected final margin, home team">Spread</th><th class="l hide-sm">TV</th></tr></thead>
@@ -1079,9 +1076,7 @@ async function gameView(id, tab = "overview") {
   const out = () => {
     const rows = [g.away, g.home].flatMap((s) => s.strength.out.map((p) => `<tr><td class="l">${s.team}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="dim">${fx(p.min)} min</td><td class="${tone(p.avpm)}">${sg(p.avpm)}</td></tr>`));
     const rating = (s) => (s.strength.going_in != null ? "" : `<div><dt>${s.team}</dt><dd><span class="${tone(s.strength.rating)}">${sg(s.strength.rating)}</span>${s.strength.full != null && Math.abs(s.strength.full - s.strength.rating) > 0.005 ? ` <span class="dim">(Full ${sg(s.strength.full)})</span>` : ""}</dd></div>`);
-    const outs = (side) => side.strength.out.map((p) => p.id).join(",");
-    const play = `#/games/playground?home=${g.home.team}&away=${g.away.team}${outs(g.home) ? `&home_out=${outs(g.home)}` : ""}${outs(g.away) ? `&away_out=${outs(g.away)}` : ""}`;
-    return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}<span class="ctl"><a class="tabs" href="${play}"><button type="button" tabindex="-1">Playground</button></a></span></h2>
+    return `<section class="p"><h2>Out ${info(g.actives ? "Rotation players not active tonight. Their minutes go to the rest of the rotation." : "Rosters post shortly before tip-off; until then, the whole rotation counts.")}</h2>
       <dl class="kv one">${rating(g.away)}${rating(g.home)}</dl>
       <table class="t"><tbody>${rows.join("") || `<tr><td class="l dim">${g.actives ? "Nobody From The Rotation" : "Rosters Not Posted Yet"}</td></tr>`}</tbody></table></section>`;
   };
@@ -1116,9 +1111,9 @@ async function gameView(id, tab = "overview") {
     const mkt = (k) => (o[k]?.price == null ? "–" : `<a href="${esc(o[k].url)}" target="_blank" rel="noopener">${fav(o[k].price, g)}</a>`);
     return `<section class="p scoreboard">${side(g.away)}<div class="mid"><div class="score">${score}</div><div class="${live ? "amb" : "dim"}">${g.status === 1 ? day(g.date, { weekday: "short", month: "short", day: "numeric" }) : statusText(g)}${g.arena ? ` · ${esc(g.arena)}` : ""}</div></div>${side(g.home, true)}
       <dl class="kv strip five">
-        <div><dt>WIN % ${info(g.wp.model === "rotation-turnover" ? "Live rotation forecast: projected minutes, availability, fouls, possession, score and clock." : "AvPM of the active players, the score and the clock.")}</dt><dd>${fav(g.wp.now, g)}</dd></div>
+        <div><dt id="g-wpl">WIN % ${info(g.wp.model === "rotation-turnover" ? "Live rotation forecast: projected minutes, availability, fouls, possession, score and clock." : "AvPM of the active players, the score and the clock.")}</dt><dd id="g-wp">${fav(g.wp.now, g)}</dd></div>
         <div><dt>KALSHI</dt><dd>${mkt("kalshi")}</dd></div><div><dt>POLYMARKET</dt><dd>${mkt("polymarket")}</dd></div>
-        <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd>${spread(g.wp.expected_margin, g)}</dd></div>
+        <div><dt>PREGAME</dt><dd>${fav(g.wp.pregame, g)}</dd></div><div><dt>SPREAD ${info("Expected final margin before tip-off, from the two ratings.")}</dt><dd id="g-spread">${spread(g.wp.expected_margin, g)}</dd></div>
       </dl></section>`;
   };
 
@@ -1155,7 +1150,7 @@ async function gameView(id, tab = "overview") {
     if (tab === "plays") return playsPanel();
     if (tab === "stats") return `<div class="grid"><div class="stack">${teamStats()}</div><div class="stack">${lineScore()}</div></div>`;
     if (tab === "odds") return odds();
-    if (pre) return `<div class="grid"><div class="stack">${rosters()}</div><div class="stack">${out()}</div></div>`;
+    if (pre) return `<div id="whatif"></div>`;
     return `${chartPanel()}<div class="grid"><div class="stack">${lineScore()}${leaders()}</div><div class="stack">${out()}${swings()}</div></div>`;
   };
   const paint = () => {
@@ -1176,6 +1171,28 @@ async function gameView(id, tab = "overview") {
       });
     } else resizers = [];
     if (document.getElementById("pfilter")) onTabs("pfilter", (v) => { filter = v; document.getElementById("plays").innerHTML = playRows(filter); });
+    const slot = document.getElementById("whatif");
+    if (slot) rotationEditor(slot, editing(), showWhatIf);
+  };
+  // Pregame what-ifs: start from tonight's rotations (who is out, who is back) and keep
+  // the edits across the page's refreshes; adopt new injury news if nothing was edited.
+  let ed = null;
+  const tonight = (s) => new Map([...s.strength.out.map((p) => [p.id, 0]), ...(s.strength.back || []).map((p) => [p.id, p.min])]);
+  const editing = () => {
+    const start = { home: tonight(g.home), away: tonight(g.away) };
+    if (!ed) ed = { home: g.home.team, away: g.away.team, start, set: { home: new Map(start.home), away: new Map(start.away) }, data: null };
+    for (const k of ["home", "away"]) {
+      if (sameSet(ed.set[k], ed.start[k])) ed.set[k] = new Map(start[k]);
+      ed.start[k] = start[k];
+    }
+    return ed;
+  };
+  const showWhatIf = (d, changed) => {
+    const wpEl = document.getElementById("g-wp"), spEl = document.getElementById("g-spread"), label = document.getElementById("g-wpl");
+    if (!wpEl) return;
+    wpEl.innerHTML = changed ? `<span class="amb">${fav(d.scenario.wp, g)}</span> <span class="dim dsm">was ${fav(g.wp.pregame, g)}</span>` : fav(g.wp.now, g);
+    spEl.innerHTML = changed ? `<span class="amb">${spread(d.scenario.margin, g)}</span> <span class="dim dsm">was ${spread(g.wp.expected_margin, g)}</span>` : spread(g.wp.expected_margin, g);
+    label.firstChild.textContent = changed ? "WHAT IF " : "WIN % ";
   };
   paint();
   if (g.status !== 3) {
@@ -1259,7 +1276,7 @@ function wpChart(el, g) {
 
 // ----------------------------------------------------------- command line
 const cmd = document.getElementById("cmd"), sug = document.getElementById("sug");
-const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["PLAYGROUND", "#/games/playground"], ["WIN PROBABILITY", "#/games/playground"], ["API", "#/api"]];
+const COMMANDS = [["PLAYERS", "#/"], ["TEAMS", "#/teams"], ["GAMES", "#/games"], ["SCORES", "#/games"], ["RAPM", "#/rapm"], ["METHOD", "#/method"], ["HELP", "#/method"], ["FILM", "#/film"], ["API", "#/api"]];
 let index = null, indexOf = null, picks = [], sel = 0;
 async function buildIndex() {
   if (index && indexOf === asOf) return index;
@@ -1308,121 +1325,68 @@ addEventListener("keydown", (e) => {
   if (nav) location.hash = nav;
 });
 
-// ------------------------------------------------------------------ playground
-// Win Probability Playground: two teams, each team's rotation to edit (rule players out,
-// drag minutes), and the win probability that follows. Every number comes from
-// /api/matchup (nba/web/matchup.py), so the page and the API never disagree.
-const MATCHUP_NOTE = "Each team starts from its usual rotation (minutes over its last 5 games). Rule a player out or drag his minutes and the rest of the rotation fills the 240. Team rating = AvPM × minutes / 48; the gap between the two ratings gives the Games page's pregame win probability and spread.";
-const idMinutes = (s) => new Map((s || "").split(",").map((x) => x.split(":").map(Number)).filter(([id, m]) => id > 0 && Number.isFinite(m)));
-const idList = (s) => (s || "").split(",").map((x) => x.trim()).filter(Boolean);
+// ------------------------------------------------------------- what-if rotations
+// On a game's pregame page: each team's expected rotation, editable. Rule a player out
+// (or back in) or drag his minutes, and everyone else in the rotation fills the 240.
+// Every number comes from /api/matchup (nba/web/matchup.py), the same math as the
+// pregame win probability, so an untouched rotation shows exactly tonight's numbers.
+// ed: { home, away, start: {home, away} (tonight's set minutes), set: {home, away},
+// data } survives the page's refreshes.
+const sameSet = (a, b) => a.size === b.size && [...a].every(([id, m]) => b.has(id) && Math.abs(b.get(id) - m) < 0.05);
 
-async function matchupView(query = "") {
-  const q = new URLSearchParams(query || "");
-  const teams = await at("teams.json");
-  const abbrs = teams.map((t) => t.team).sort();
-  const state = {
-    home: (q.get("home") || "").toUpperCase(), away: (q.get("away") || "").toUpperCase(),
-    venue: q.get("venue") === "neutral" ? "neutral" : "home",
-    set: { home: idMinutes(q.get("home_minutes")), away: idMinutes(q.get("away_minutes")) },
-    // Players out by name or id (links from game pages); ids once the first answer is in.
-    names: { home: idList(q.get("home_out")), away: idList(q.get("away_out")) },
-  };
-  if (!abbrs.includes(state.home) || !abbrs.includes(state.away) || state.home === state.away) {
-    // No teams picked: the day's first game, else the two best teams.
-    const slate = await Promise.race([api("/games", { date: asOf }), new Promise((ok) => setTimeout(ok, 3000))]).catch(() => null);
-    const first = slate?.games?.find((x) => abbrs.includes(x.home.team) && abbrs.includes(x.away.team));
-    [state.home, state.away] = first ? [first.home.team, first.away.team] : [teams[0].team, teams[1].team];
-    state.set = { home: new Map(), away: new Map() };
-  }
-  const opts = (cur) => abbrs.map((t) => `<option value="${t}"${t === cur ? " selected" : ""}>${t} · ${esc(teamName(t))}</option>`).join("");
-  const sidePanel = (k) => `<section class="p" id="mus-${k}"><h2><span data-f="title"></span><span class="ctl" data-f="net"></span></h2>
+function rotationEditor(el, ed, onResult) {
+  const panel = (k) => `<section class="p" data-side="${k}"><h2><span data-f="title"></span><span class="ctl"><span data-f="net"></span><span class="tabs"><button type="button" data-reset>Reset</button></span></span></h2>
     <table class="t mu"><tbody data-f="rows"></tbody></table></section>`;
-  app.innerHTML = `${gamesTabs("playground")}<section class="p"><h2>Win Probability ${info(MATCHUP_NOTE)}<span class="ctl">${asOfNote()}
-      ${tabs("mu-venue", [["home", "Home Court"], ["neutral", "Neutral"]], state.venue)}
-      <span class="tabs"><button type="button" id="mu-swap" title="Swap home and away">⇄ Swap</button><button type="button" id="mu-reset">Reset</button></span></span></h2>
-    <div class="mu-top">
-      <span class="tabs"><select id="mu-away" aria-label="Away team">${opts(state.away)}</select></span>
-      <div class="mid"><div class="score" data-g="fav"></div><div data-g="sub"></div></div>
-      <span class="tabs r"><select id="mu-home" aria-label="Home team">${opts(state.home)}</select></span>
-    </div>
-    <div class="wpbar" aria-hidden="true"><span class="a" data-g="bar-a"></span><span class="h" data-g="bar-h"></span><i data-g="bar-base" title="Before your changes"></i></div></section>
-    <div class="grid two">${sidePanel("away")}${sidePanel("home")}</div>`;
+  el.innerHTML = `<div class="grid two">${panel("away")}${panel("home")}</div>`;
+  const side = (k) => el.querySelector(`[data-side="${k}"]`);
+  const f = (k, name) => side(k).querySelector(`[data-f="${name}"]`);
+  let ctrl = null, timer = 0;
 
-  const $ = (id) => document.getElementById(id);
-  const g = (k) => app.querySelector(`[data-g="${k}"]`);
-  const panel = (k) => $(`mus-${k}`);
-  const f = (k, name) => panel(k).querySelector(`[data-f="${name}"]`);
-  let data = null, ctrl = null, timer = 0;
-
-  const params = () => {
-    const p = new URLSearchParams();
-    p.set("home", state.home); p.set("away", state.away);
-    if (state.venue !== "home") p.set("venue", state.venue);
-    for (const k of ["home", "away"]) {
-      if (state.set[k].size) p.set(`${k}_minutes`, [...state.set[k]].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(","));
-      if (state.names[k].length) p.set(`${k}_out`, state.names[k].join(","));
-    }
-    if (asOf) p.set("date", asOf);
+  const query = () => {
+    const p = new URLSearchParams({ home: ed.home, away: ed.away });
+    for (const k of ["home", "away"]) if (ed.set[k].size) p.set(`${k}_minutes`, [...ed.set[k]].map(([id, m]) => `${id}:${Math.round(m * 10) / 10}`).join(","));
     return p;
   };
-  const writeHash = () => history.replaceState(null, "", `#/games/playground?${params().toString().replaceAll("%3A", ":").replaceAll("%2C", ",")}`);
-
   async function refresh() {
     ctrl?.abort();
     const mine = (ctrl = new AbortController());
-    writeHash();
     try {
-      const r = await fetch(`/api/matchup?${params()}`, { signal: mine.signal });
+      const r = await fetch(`/api/matchup?${query()}`, { signal: mine.signal });
       const body = await r.json();
       if (!r.ok) throw new Error(body.error || r.status);
-      if (mine !== ctrl) return;
-      data = body;
-      for (const k of ["home", "away"]) {
-        if (!state.names[k].length) continue;
-        for (const p of data[k].players) if (p.set && !state.set[k].has(p.id)) state.set[k].set(p.id, p.min);
-        state.names[k] = [];
-      }
+      if (mine !== ctrl || !document.body.contains(el)) return;
+      ed.data = body;
       paint();
-      writeHash();
     } catch (err) {
-      if (err.name !== "AbortError") g("sub").innerHTML = `<span class="neg">${esc(err.message)}</span>`;
+      if (err.name !== "AbortError") el.querySelector("[data-f=title]").innerHTML = `<span class="neg">${esc(err.message)}</span>`;
     }
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 70); };
 
-  const pctOf = (p) => `${Math.round(p * 100)}%`;
-  const favText = (p, home, away) => (p >= 0.5 ? `${home} ${pctOf(p)}` : `${away} ${pctOf(1 - p)}`);
-  const line = (m, home, away) => (Math.abs(m) < 0.05 ? "Pick'em" : `${m > 0 ? home : away} −${Math.abs(m).toFixed(1)}`);
-
   function paint() {
-    const d = data, h = d.home.team, a = d.away.team, s = d.scenario, b = d.baseline;
-    const changed = Math.abs(d.delta.wp) >= 0.0005;
-    g("fav").textContent = favText(s.wp, h, a);
-    g("sub").innerHTML = `Spread ${line(s.margin, h, a)}${changed ? `<br><span class="dim">Was ${favText(b.wp, h, a)} · ${line(b.margin, h, a)}</span>` : ""}`;
-    g("bar-a").style.width = `${(1 - s.wp) * 100}%`; g("bar-a").textContent = a;
-    g("bar-h").style.width = `${s.wp * 100}%`; g("bar-h").textContent = h;
-    g("bar-base").style.left = `${(1 - b.wp) * 100}%`;
-    g("bar-base").hidden = !changed;
-    $("mu-reset").disabled = !state.set.home.size && !state.set.away.size;
-    paintSide("away"); paintSide("home");
+    for (const k of ["away", "home"]) paintSide(k);
+    onResult(ed.data, !sameSet(ed.set.home, ed.start.home) || !sameSet(ed.set.away, ed.start.away));
   }
-
   function paintSide(k) {
-    const d = data[k], set = state.set[k];
-    const where = data.venue === "neutral" ? "" : k === "home" ? "Home" : "Away";
-    f(k, "title").innerHTML = `${esc(d.name)} <span class="dim">${where}</span>`;
-    f(k, "net").innerHTML = `Rating <b class="${tone(d.net)}">${sg(d.net)}</b>${Math.abs(d.change) >= 0.005 ? ` <span class="${tone(d.change)}">(${sg(d.change)})</span>` : ""}`;
+    const d = ed.data[k], set = ed.set[k], start = ed.start[k];
+    const shown = d.players.filter((p) => p.base > 0 || p.min > 0 || start.has(p.id));
+    const edited = !sameSet(set, start);
+    f(k, "title").innerHTML = `${esc(d.name)} <span class="dim">${k === "home" ? "Home" : "Away"}</span>`;
+    f(k, "net").innerHTML = `Rating <b class="${tone(d.net)}">${sg(d.net)}</b>`;
+    side(k).querySelector("[data-reset]").disabled = !edited;
     const tbody = f(k, "rows");
-    const playing = d.players.filter((p) => p.base > 0);
     if (tbody.dataset.team !== d.team) {
       tbody.dataset.team = d.team;
-      tbody.innerHTML = playing.map((p) => `<tr data-pid="${p.id}"><td class="l w nm"><a href="#/player/${p.id}">${esc(p.name)}</a></td>
+      // Tonight's order: who plays most first, anyone out at the bottom.
+      const order = [...shown].sort((a, b) => (b.min > 0) - (a.min > 0) || b.min - a.min || b.base - a.base);
+      tbody.innerHTML = order.map((p) => `<tr data-pid="${p.id}"><td class="l w nm"><a href="#/player/${p.id}">${esc(p.name)}</a></td>
         <td><button type="button" class="io" data-io="${p.id}"></button></td>
         <td class="l rng"><input type="range" min="0" max="48" step="0.5" data-mr="${p.id}" aria-label="${esc(p.name)} minutes"></td>
         <td><input class="mi" type="number" inputmode="decimal" min="0" max="48" step="1" data-mi="${p.id}" aria-label="${esc(p.name)} minutes"></td></tr>`).join("");
     }
-    for (const p of playing) {
+    for (const p of shown) {
       const tr = tbody.querySelector(`tr[data-pid="${p.id}"]`);
+      if (!tr) continue;
       const out = p.min === 0;
       tr.classList.toggle("off", out);
       const io = tr.querySelector("[data-io]");
@@ -1432,51 +1396,38 @@ async function matchupView(query = "") {
       const mr = tr.querySelector("[data-mr]"), mi = tr.querySelector("[data-mi]");
       if (document.activeElement !== mr) mr.value = p.min;
       mr.style.setProperty("--fill", `${(p.min / 48) * 100}%`);
-      mr.style.setProperty("--base", `${(p.base / 48) * 100}%`);
+      const usual = p.base || start.get(p.id) || 0;
+      mr.style.setProperty("--base", `${(usual / 48) * 100}%`);
       if (document.activeElement !== mi) mi.value = out ? "" : Math.round(p.min);
       mi.placeholder = "–";
-      mi.classList.toggle("set", set.has(p.id));
+      mi.classList.toggle("set", set.has(p.id) && set.get(p.id) !== start.get(p.id));
     }
   }
 
-  // A minute set (0 = out) is locked; everyone else in the rotation fills the 240.
-  const setMin = (k, id, m) => { state.set[k].set(id, Math.min(48, Math.max(0, m))); soon(); };
+  const setMin = (k, id, m) => { ed.set[k].set(id, Math.min(48, Math.max(0, m))); soon(); };
   for (const k of ["home", "away"]) {
-    const el = panel(k);
-    el.addEventListener("input", (e) => {
+    const s = side(k);
+    s.addEventListener("input", (e) => {
       const id = +(e.target.dataset.mr || e.target.dataset.mi), v = parseFloat(e.target.value);
       if (!id || !Number.isFinite(v)) return;
       if (e.target.dataset.mr) { e.target.closest("tr").querySelector("[data-mi]").value = Math.round(v); e.target.style.setProperty("--fill", `${(v / 48) * 100}%`); }
       setMin(k, id, v);
     });
-    el.addEventListener("change", (e) => { const id = +e.target.dataset.mi; if (id && e.target.value.trim() === "") setMin(k, id, 0); });
-    el.addEventListener("click", (e) => {
+    s.addEventListener("change", (e) => { const id = +e.target.dataset.mi; if (id && e.target.value.trim() === "") setMin(k, id, 0); });
+    s.addEventListener("click", (e) => {
+      if (e.target.closest("[data-reset]")) { ed.set[k] = new Map(ed.start[k]); soon(); return; }
       const io = e.target.closest("[data-io]");
-      if (!io || !data) return;
-      const p = data[k].players.find((x) => x.id === +io.dataset.io);
-      if (p.min > 0) setMin(k, p.id, 0);
-      else { state.set[k].delete(p.id); soon(); }
+      if (!io || !ed.data) return;
+      const p = ed.data[k].players.find((x) => x.id === +io.dataset.io);
+      if (p.min > 0) return setMin(k, p.id, 0);
+      // Back in: his usual minutes, the rest of the rotation making room.
+      const usual = ed.start[k].get(p.id) || p.base || 12;
+      if (p.base > 0 && !(ed.start[k].get(p.id) > 0)) ed.set[k].delete(p.id); else ed.set[k].set(p.id, usual);
+      soon();
     });
   }
-  const pickTeam = (k, t) => {
-    const other = k === "home" ? "away" : "home";
-    if (t === state[other]) [state[other], state.set[other], state.names[other]] = [state[k], state.set[k], state.names[k]];
-    state[k] = t; state.set[k] = new Map(); state.names[k] = [];
-    $("mu-home").value = state.home; $("mu-away").value = state.away;
-    refresh();
-  };
-  $("mu-home").addEventListener("change", (e) => pickTeam("home", e.target.value));
-  $("mu-away").addEventListener("change", (e) => pickTeam("away", e.target.value));
-  $("mu-swap").addEventListener("click", () => {
-    [state.home, state.away] = [state.away, state.home];
-    [state.set.home, state.set.away] = [state.set.away, state.set.home];
-    [state.names.home, state.names.away] = [state.names.away, state.names.home];
-    $("mu-home").value = state.home; $("mu-away").value = state.away;
-    refresh();
-  });
-  onTabs("mu-venue", (v) => { state.venue = v; refresh(); });
-  $("mu-reset").addEventListener("click", () => { state.set = { home: new Map(), away: new Map() }; state.names = { home: [], away: [] }; refresh(); });
-  await refresh();
+  if (ed.data && ed.data.home.team === ed.home && ed.data.away.team === ed.away) paint();
+  refresh();
 }
 
 // -------------------------------------------------------------------- router
@@ -1488,7 +1439,6 @@ const routes = [
   [/^#\/rapm$/, rapmView, "rapm"],
   [/^#\/method$/, methodView, "method"],
   [/^#\/games(?:\?(.*))?$/, gamesView, "games"],
-  [/^#\/games\/playground(?:\?(.*))?$/, matchupView, "games"],
   [/^#\/game\/(\d{10})(?:\/([a-z]+))?$/, gameView, "games"],
   [/^#\/film(?:\?(.*))?$/, filmView, "film"],
   [/^#\/api$/, apiView, "api"],
