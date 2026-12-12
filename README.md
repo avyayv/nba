@@ -7,11 +7,13 @@ Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in
 - **AvPM:** started as a rebuild of DARKO's daily plus-minus (DPM) and has since moved away from it where that predicted better. It projects each player's
   next-game box score and blends that with play-by-play impact.
 - **Fair market salary:** `fmv` estimates annual USD for a full season in the projected
-  role, not actual pay. Each build reserves the 10th-percentile salary for each matched
-  player and allocates remaining current-season payroll by `max(AvPM + 2, 0) × projected
-  minutes / 48` (five replacements would trail average by 10 per 100). The same uncapped
-  scale prices unmatched players. See `/api/method` for the calibration. No estimate on
-  dated views or with fewer than 300 matched salaries.
+  role, not actual pay. Impact above replacement is `x = max(AvPM + 2, 0) × projected minutes / 48`.
+  Each matched player gets a base equal to the 10th-percentile salary. The rest of the
+  matched payroll is split in proportion to `x² / (x + k)`, with zero weight at zero impact.
+  Each build fits `k` from 0 to 10 by comparing estimated and actual salaries in rank order
+  and minimizing mean squared log error. The same uncapped curve prices unmatched players.
+  See `/api/method` for the calibration. No estimate on dated views or with fewer than
+  300 matched salaries.
 - **RAPM:** how many points per 100 possessions each player adds on offense and saves
   on defense, controlling for every teammate and opponent who shared the floor.
 - **Shooting and Profile:** each player's shots by zone (rim, 3–10 ft, 10 ft to the arc,

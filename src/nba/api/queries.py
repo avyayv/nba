@@ -192,9 +192,10 @@ def method(s: Store) -> dict:
         "avpm": "Avyay Plus-Minus: points per 100 possessions a player adds vs. an average "
         "player, going into his next game. Offense + defense.",
         "fmv": "Estimated annual fair market salary in USD, not actual pay. Latest only. "
-        "From 300+ matched current-season contracts, reserve the 10th-percentile salary "
-        "per player and divide remaining payroll in proportion to "
-        "max(AvPM + 2, 0) * projected minutes / 48. Apply that scale to everyone, uncapped.",
+        "x = max(AvPM + 2, 0) * projected minutes / 48. Salary = floor + multiplier * "
+        "x² / (x + k), with zero impact worth the floor. On 300+ current-season matches, "
+        "floor is the 10th percentile and multiplier preserves total payroll. Fit k (0–10) "
+        "by minimizing squared log salary errors at equal ranks. No salary ceiling.",
         "fmv_calibration": s.load("meta.json").get("fmv_calibration"),
         "box": "Box AvPM: the projected box score turned into points with weights fit to "
         "three-season RAPM.",

@@ -921,6 +921,7 @@ async function filmView(query = "") {
 
 async function methodView() {
   const meta = await load("meta.json");
+  const fit = meta.fmv_calibration;
   const rep = meta.report;
   const rows = Object.entries(rep.projection_rmse);
   const kept = { decay: "FADE", kalman: "KALMAN", linear: "MIX", gbdt: "BOOST" };
@@ -937,8 +938,10 @@ async function methodView() {
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
   app.innerHTML = `${block("Method", `
       <p><b>AvPM</b> (Avyay Plus-Minus) is the points per 100 possessions a player is expected to add over an average player in his <i>next</i> game, offense plus defense. It's a forecast, not a season summary: it moves every night as games come in.</p>
-      <p><b>REAL SALARY</b> is the current season’s contract salary from Basketball Reference. A dash means no matching salary was found. <b>AvPM SALARY</b> estimates annual fair market salary for a full season in the projected role, not actual pay or a legal contract offer. We assume a lineup of replacements trails an average team by 10 points per 100, so replacement is −2 AvPM per player. Each player's share is based on max(AvPM + 2, 0) × projected minutes / 48.</p>
-      <p>We match at least 300 current-season salaries from Basketball Reference, set aside the 10th-percentile salary for each player, then split the remaining payroll in proportion to those shares. The same uncapped scale applies to players without deals. We don't estimate missed games or show estimates on past dates.${!asOf && meta.fmv_calibration ? ` This build: ${meta.fmv_calibration.matches} matches, ${money(meta.fmv_calibration.floor)} base plus ${money(meta.fmv_calibration.per_point)} per full-game point above replacement.` : ""}</p>
+      <p><b>REAL SALARY</b> is this season’s contract salary from Basketball Reference. A dash means no match. <b>AvPM SALARY</b> estimates the annual value of a full season in the projected role. It doesn’t predict missed games or limit a player’s value to a maximum contract.</p>
+      <p>We assume five replacements trail an average lineup by 10 points per 100 possessions. That puts replacement at −2 AvPM. We weight each player’s impact above replacement by playing time: <b>x = max(AvPM + 2, 0) × projected minutes / 48</b>.</p>
+      <p>Everyone starts at the 10th-percentile salary. We split the remaining matched payroll in proportion to <b>x² / (x + k)</b>. Zero impact earns just the base. This curve gives less weight to small contributions and approaches a straight line for stars.</p>
+      <p>We sort estimated and actual salaries separately, then fit k from 0 to 10 to minimize squared differences in log salary at each rank. The same curve applies to unmatched players. We need at least 300 matches and don’t show estimates on past dates.${!asOf && fit?.k != null ? ` This build: ${fit.matches} matches, k = ${fx(fit.k, 3)}. AvPM Salary = ${money(fit.floor)} + ${money(fit.multiplier)} × x² / (x + k).` : ""}</p>
       <p>It started as a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method, and has since moved away from it where tests on future games said to. The original design is his; any errors here are this site's.</p>`)}
   <div class="grid two">
     ${block("1 · Box Projections", `
