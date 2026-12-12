@@ -6,6 +6,12 @@ Everything is on [nba.avyayv.com](https://nba.avyayv.com), in a JSON API, and in
 
 - **AvPM:** started as a rebuild of DARKO's daily plus-minus (DPM) and has since moved away from it where that predicted better. It projects each player's
   next-game box score and blends that with play-by-play impact.
+- **Fair market salary:** `fmv` estimates annual USD for a full season in the projected
+  role, not actual pay. Each build reserves the 10th-percentile salary for each matched
+  player and allocates remaining current-season payroll by `max(AvPM + 2, 0) × projected
+  minutes / 48` (five replacements would trail average by 10 per 100). The same uncapped
+  scale prices unmatched players. See `/api/method` for the calibration. No estimate on
+  dated views or with fewer than 300 matched salaries.
 - **RAPM:** how many points per 100 possessions each player adds on offense and saves
   on defense, controlling for every teammate and opponent who shared the floor.
 - **Shooting and Profile:** each player's shots by zone (rim, 3–10 ft, 10 ft to the arc,
@@ -54,8 +60,8 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 
 | Endpoint | Returns |
 |---|---|
-| `/api/players` | AvPM leaderboard (`q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
-| `/api/players/{id or name}` | ratings, history, projected box score, game log |
+| `/api/players` | AvPM leaderboard (`sort=fmv` for estimated salary; `q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
+| `/api/players/{id or name}` | ratings including `now.fmv`, history, projected box score, game log |
 | `/api/players/{key}/profile` | bio and draft, shots by zone each season (with the league's), contract, awards, transactions |
 | `/api/players/{key}/clips` | that player's clips |
 | `/api/movers`, `/api/distribution` | 30-day risers and fallers; AvPM histogram |

@@ -61,7 +61,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("/api/method", "How AvPM works, with projection accuracy.", Q.method),
     Endpoint(
         "/api/players",
-        "AvPM leaderboard.",
+        "AvPM leaderboard. fmv: estimated annual salary in USD, latest only.",
         Q.players,
         (
             ("q", "part of a name"),
@@ -75,7 +75,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     Endpoint(
         "/api/players/{key}",
-        "One player by id or name: ratings, AvPM history, projected box score, seasons, game log.",
+        "One player: ratings, now.fmv (annual USD estimate, latest only), history, projections, "
+        "seasons, game log.",
         Q.player,
         (
             ("history", "include the per-game history (default true)"),

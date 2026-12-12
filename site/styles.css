@@ -166,6 +166,8 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
   .mug { width: 88px; }
   .ph h1 { font-size: 18px; }
   .hide-sm { display: none; }
+  #board :is(th, td) { padding-inline: 4px; }
+  #board td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; min-width: 104px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 

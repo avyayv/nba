@@ -21,7 +21,7 @@ import pandas as pd
 from nba.algorithms.avpm import ONOFF_PRIOR, BoxModel, blend_avpm
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
-from nba.algorithms.return_calibration import apply_return_calibration
+from nba.algorithms.return_calibration import annotate_returns
 from nba.algorithms.season_rapm import fit_season_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
@@ -91,7 +91,7 @@ def compute_history(
         played = pd.to_numeric(cells[col]).fillna(0)
         cells[side] = played.groupby(cells["player_id"]).cumsum() - played
 
-    apply_return_calibration(cells, box, spec["box"], injury_boxes)
+    annotate_returns(cells, box, injury_boxes)
 
     onoff = _onoff_snapshots(history, as_of, db)
     cells = pd.merge_asof(

@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from nba.algorithms.fair_value import fair_values
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
@@ -59,6 +60,17 @@ BOX_LOG_COLS = [
 ]
 
 
+def _salaries(db, season, as_of):
+    if not store.has_table(db, "contracts"):
+        return pd.Series(dtype=float)
+    return db.execute(
+        "SELECT player_id, max(salary) AS salary FROM contracts "
+        "WHERE season = ? AND as_of <= ? AND player_id IS NOT NULL AND salary > 0 "
+        "GROUP BY player_id",
+        [season, str(as_of)],
+    ).df().set_index("player_id").salary
+
+
 def build_site(
     out_dir: Path,
     db,
@@ -83,6 +95,9 @@ def build_site(
     season = int(games["season"].max())
     through = str(pd.Timestamp(games["date"].max()).date())
 
+    values, calibration = fair_values(current, _salaries(db, season, as_of))
+    current = current.assign(fmv=values)
+
     rotation = current[
         (current["proj_minutes"] >= ROTATION_MINUTES) & (current["games_this_season"] >= 3)
     ]
@@ -103,12 +118,14 @@ def build_site(
         series = by_player[pid]
         before = series[series["date"] <= month_ago]
         delta = float(row["avpm"] - before["avpm"].iloc[-1]) if len(before) else None
+        fmv = None if pd.isna(row["fmv"]) else int(row["fmv"])
         players.append(
             {
                 "id": int(pid),
                 "name": row["name"],
                 "team": row["team"],
                 "avpm": _r(row["avpm"]),
+                "fmv": fmv,
                 "o": _r(row["o_avpm"]),
                 "d": _r(row["d_avpm"]),
                 "box": _r(row["box_o"] + row["box_d"]),
@@ -123,6 +140,7 @@ def build_site(
             }
         )
         page = _player_page(pid, row, series, box_by_player[pid], percentiles, league, rapm_by)
+        page["now"]["fmv"] = fmv
         pages[f"players/{int(pid)}.json"] = page
         seasons_rows += [{"player_id": int(pid), **x} for x in page["seasons"]]
     players.sort(key=lambda p: -p["avpm"])
@@ -165,6 +183,7 @@ def build_site(
             for s in STATS
         ],
         "report": report,
+        "fmv_calibration": calibration,
         "model_fitted": model_fitted,
     }
     pages["meta.json"] = meta
@@ -194,8 +213,6 @@ def _return_context(series):
             "status": "awaiting_return" if stage == -2 else "returned",
             "appearances_since": None if stage == -2 else stage,
             "last_reported_reason": r["injury_note"] or None,
-            "box_offense_adjustment": _r(r["return_box_o"], 3),
-            "box_defense_adjustment": _r(r["return_box_d"], 3),
         }
     }
 

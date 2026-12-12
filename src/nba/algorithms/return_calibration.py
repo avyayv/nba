@@ -1,4 +1,4 @@
-"""Small, frozen adjustment to *box* O/D after a confirmed return. Never changes RAPM.
+"""Injury status for player pages. The frozen box adjustment is for research replays only.
 
 Only an explicitly injury-coded missed game starts a spell. A gap alone isn't evidence.
 Missing source data or a new box mapping leaves the original scores intact. No forecast
@@ -166,17 +166,24 @@ def _score(model, projections, box_games, positions):
     return features[list(WEIGHTS)].to_numpy() @ np.array(list(WEIGHTS.values())) + INTERCEPT
 
 
+def annotate_returns(cells, box, raw):
+    """Attach report context without changing any rating or projection."""
+    _annotate(cells, box, raw, model=None)
+
+
 def apply_return_calibration(cells, box, spec, raw):
-    """Change only the box prior, before the possession-weighted blend with RAPM."""
-    cells["return_stage"] = -1  # no verified spell
-    cells["injury_note"] = ""
+    """Reproduce the retired adjustment for research replays only."""
     cells["return_box_o"] = cells["return_box_d"] = 0.0
-    if (
-        raw is None
-        or hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest() != BOX_HASH
-    ):
-        return  # coefficients are valid only on the box scale used for their fit
-    model = BoxModel.from_dict(spec)
+    if hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest() != BOX_HASH:
+        raw = None
+    _annotate(cells, box, raw, BoxModel.from_dict(spec) if raw is not None else None)
+
+
+def _annotate(cells, box, raw, model):
+    cells["return_stage"] = -1
+    cells["injury_note"] = ""
+    if raw is None:
+        return
     game_days = box.loc[box.minutes > 0].groupby("game_id").game_date.first()
     absences = injury_absences(raw, game_days.to_dict())
     for pid, player in cells[cells.player_id.isin(absences)].groupby("player_id", sort=False):
@@ -190,6 +197,8 @@ def apply_return_calibration(cells, box, spec, raw):
         indices = projections.index[positions]
         cells.loc[indices, "return_stage"] = [windows[p][0] for p in positions]
         cells.loc[indices, "injury_note"] = [windows[p][1] for p in positions]
+        if model is None:
+            continue
         active = positions[[windows[p][0] >= 0 for p in positions]]
         if len(active):
             delta = _score(model, projections, box.iloc[games.row.to_numpy(int)], active)
