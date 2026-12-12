@@ -47,7 +47,9 @@ OLD_TEAM_NAMES = {
 }
 NAMED_UNTIL = {"CHA": ("2013-14", "Charlotte Bobcats")}
 ROTATION_GAMES, ROTATION_MINUTES = 5, 15  # the site's "rotation player" cut
-PLAYER_SORTS = ("avpm", "fmv", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team")
+PLAYER_SORTS = (
+    "avpm", "salary", "fmv", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team"
+)
 RAPM_SORTS = ("rapm", "o", "d", "poss", "name", "team")
 MAX_ROWS = 1000
 SNAPSHOTS = 4  # past dates whose pages are kept
@@ -247,6 +249,7 @@ def players(
     # A date at or after the last game aliases today's pages, but contracts may be newer.
     if date:
         for row in rows:
+            row.pop("salary", None)
             row.pop("fmv", None)
     return _page(_sort(rows, sort, order, PLAYER_SORTS), limit, offset)
 

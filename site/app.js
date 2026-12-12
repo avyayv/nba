@@ -215,6 +215,7 @@ async function playersView() {
   // (Asked for second: the server builds a past night's pages one at a time.)
   const playersLoad = at("players.json"), teamsLoad = at("teams.json");
   const players = await playersLoad;
+  const showSalary = !asOf && players.some((p) => p.salary != null);
   const showFMV = !asOf && players.some((p) => p.fmv != null);
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
   const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
@@ -230,7 +231,10 @@ async function playersView() {
         <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
       <div class="scroll"><table class="t" id="board"><thead><tr>
-        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}${showFMV ? `<th data-k="fmv"><button type="button">FMV/yr</button>${info(FMV_NOTE)}</th>` : ""}${th("o", "Off")}${th("d", "Def")}
+        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}
+        ${showSalary ? th("salary", "Real<br>Salary") : ""}
+        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}
+        ${th("o", "Off")}${th("d", "Def")}
         ${th("box", "Box", "hide-sm")}${th("onoff", "On/Off", "hide-sm")}${th("min", "Min", "hide-sm")}${th("d30", "30D")}<th class="l hide-sm">Trend</th>
       </tr></thead><tbody id="rows"></tbody></table></div>
     </section>
@@ -252,13 +256,24 @@ async function playersView() {
 
   const tbody = document.getElementById("rows");
   const render = () => {
-    const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team)).sort(by(state.key, state.desc));
+    const compare = by(state.key, state.desc);
+    const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team));
+    rows.sort((a, b) => {
+      if (state.key === "salary" || state.key === "fmv") {
+        const missing = Number(a[state.key] == null) - Number(b[state.key] == null);
+        if (missing) return missing;
+      }
+      return compare(a, b);
+    });
     document.getElementById("count").textContent = `${rows.length}`;
     tbody.innerHTML = rows.map((p) => `<tr data-id="${p.id}">
       <td class="dim">${rank.get(p.id) ?? ""}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
-      <td class="big">${sg(p.avpm)}</td>${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}<td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
+      <td class="big">${sg(p.avpm)}</td>
+      ${showSalary ? `<td>${money(p.salary)}</td>` : ""}
+      ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}
+      <td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
       <td class="hide-sm ${tone(p.box)}">${sg(p.box)}</td><td class="hide-sm ${tone(p.onoff)}">${sg(p.onoff)}</td><td class="hide-sm">${fx(p.min)}</td>
-      <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("") || `<tr><td colspan="${showFMV ? 12 : 11}" class="l dim">NO PLAYERS MATCH</td></tr>`;
+      <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("") || `<tr><td colspan="${11 + Number(showSalary) + Number(showFMV)}" class="l dim">NO PLAYERS MATCH</td></tr>`;
   };
   render();
   sortable(document.getElementById("board"), state, render);
@@ -922,7 +937,7 @@ async function methodView() {
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
   app.innerHTML = `${block("Method", `
       <p><b>AvPM</b> (Avyay Plus-Minus) is the points per 100 possessions a player is expected to add over an average player in his <i>next</i> game, offense plus defense. It's a forecast, not a season summary: it moves every night as games come in.</p>
-      <p><b>FMV/YR</b> estimates annual fair market salary for a full season in the projected role, not actual pay or a legal contract offer. We assume a lineup of replacements trails an average team by 10 points per 100, so replacement is −2 AvPM per player. Each player's share is based on max(AvPM + 2, 0) × projected minutes / 48.</p>
+      <p><b>REAL SALARY</b> is the current season’s contract salary from Basketball Reference. A dash means no matching salary was found. <b>AvPM SALARY</b> estimates annual fair market salary for a full season in the projected role, not actual pay or a legal contract offer. We assume a lineup of replacements trails an average team by 10 points per 100, so replacement is −2 AvPM per player. Each player's share is based on max(AvPM + 2, 0) × projected minutes / 48.</p>
       <p>We match at least 300 current-season salaries from Basketball Reference, set aside the 10th-percentile salary for each player, then split the remaining payroll in proportion to those shares. The same uncapped scale applies to players without deals. We don't estimate missed games or show estimates on past dates.${!asOf && meta.fmv_calibration ? ` This build: ${meta.fmv_calibration.matches} matches, ${money(meta.fmv_calibration.floor)} base plus ${money(meta.fmv_calibration.per_point)} per full-game point above replacement.` : ""}</p>
       <p>It started as a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method, and has since moved away from it where tests on future games said to. The original design is his; any errors here are this site's.</p>`)}
   <div class="grid two">

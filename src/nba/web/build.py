@@ -95,8 +95,9 @@ def build_site(
     season = int(games["season"].max())
     through = str(pd.Timestamp(games["date"].max()).date())
 
-    values, calibration = fair_values(current, _salaries(db, season, as_of))
-    current = current.assign(fmv=values)
+    salaries = _salaries(db, season, as_of).astype("Int64")
+    values, calibration = fair_values(current, salaries)
+    current = current.assign(salary=salaries, fmv=values)
 
     rotation = current[
         (current["proj_minutes"] >= ROTATION_MINUTES) & (current["games_this_season"] >= 3)
@@ -125,6 +126,7 @@ def build_site(
                 "name": row["name"],
                 "team": row["team"],
                 "avpm": _r(row["avpm"]),
+                "salary": None if pd.isna(row["salary"]) else int(row["salary"]),
                 "fmv": fmv,
                 "o": _r(row["o_avpm"]),
                 "d": _r(row["d_avpm"]),

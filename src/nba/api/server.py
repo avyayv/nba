@@ -61,7 +61,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("/api/method", "How AvPM works, with projection accuracy.", Q.method),
     Endpoint(
         "/api/players",
-        "AvPM leaderboard. fmv: estimated annual salary in USD, latest only.",
+        "AvPM leaderboard. salary: actual, fmv: estimated (annual USD, latest only).",
         Q.players,
         (
             ("q", "part of a name"),

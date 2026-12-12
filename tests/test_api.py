@@ -51,6 +51,7 @@ def store(tmp_path):
         _player(4, "Deep Bench", "DEN", 9.0, gp=2, minutes=4.0),  # not a rotation player
     ]
     for p in players:
+        p["salary"] = {1: 40_000_000, 3: 2_000_000}.get(p["id"])
         p["fmv"] = p["id"] * 1_000_000
     data = tmp_path / "site" / "data"
     (data / "players").mkdir(parents=True)
@@ -186,6 +187,10 @@ def test_rotations_pick_a_game_by_date(store):
 
 
 def test_leaderboard_scope_filters_and_sorting(store):
+    for order, ids in [("desc", [1, 3, 2]), ("asc", [3, 1, 2])]:
+        actual = get(store, "/api/players", sort="salary", order=order)[1]["rows"]
+        assert [r["id"] for r in actual] == ids
+    assert "salary" not in get(store, "/api/players", date="2026-11-25")[1]["rows"][0]
     priced = get(store, "/api/players", sort="fmv")[1]["rows"]
     assert [r["id"] for r in priced] == [3, 2, 1]
     assert get(store, "/api/players/3")[1]["now"]["fmv"] == priced[0]["fmv"]

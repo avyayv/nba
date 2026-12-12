@@ -60,7 +60,7 @@ lists every endpoint and parameter; `/llms.txt` is the same as a plain-text guid
 
 | Endpoint | Returns |
 |---|---|
-| `/api/players` | AvPM leaderboard (`sort=fmv` for estimated salary; `q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
+| `/api/players` | AvPM leaderboard (`sort=salary` for current contract pay or `sort=fmv` for the AvPM estimate; `q`, `team`, `scope`, `sort`, `order`, `limit`, `offset`) |
 | `/api/players/{id or name}` | ratings including `now.fmv`, history, projected box score, game log |
 | `/api/players/{key}/profile` | bio and draft, shots by zone each season (with the league's), contract, awards, transactions |
 | `/api/players/{key}/clips` | that player's clips |
