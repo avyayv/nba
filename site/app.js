@@ -208,11 +208,15 @@ overlay.addEventListener("click", (e) => {
 });
 
 // --------------------------------------------------------------------- views
+const FMV_NOTE = "Estimated annual fair market salary from AvPM and projected minutes, not actual pay. See Method for the calculation.";
+
 async function playersView() {
   // Team ratings fill their panel when they arrive: for a past night they take longer to build.
   // (Asked for second: the server builds a past night's pages one at a time.)
   const playersLoad = at("players.json"), teamsLoad = at("teams.json");
   const players = await playersLoad;
+  const showSalary = !asOf && players.some((p) => p.salary != null);
+  const showFMV = !asOf && players.some((p) => p.fmv != null);
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
   const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
   const state = { scope: "rot", team: "", key: "avpm", desc: true };
@@ -227,7 +231,10 @@ async function playersView() {
         <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
       <div class="scroll"><table class="t" id="board"><thead><tr>
-        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}${th("o", "Off")}${th("d", "Def")}
+        <th>#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}
+        ${showSalary ? th("salary", "Real<br>Salary") : ""}
+        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}
+        ${th("o", "Off")}${th("d", "Def")}
         ${th("box", "Box", "hide-sm")}${th("onoff", "On/Off", "hide-sm")}${th("min", "Min", "hide-sm")}${th("d30", "30D")}<th class="l hide-sm">Trend</th>
       </tr></thead><tbody id="rows"></tbody></table></div>
     </section>
@@ -249,13 +256,24 @@ async function playersView() {
 
   const tbody = document.getElementById("rows");
   const render = () => {
-    const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team)).sort(by(state.key, state.desc));
+    const compare = by(state.key, state.desc);
+    const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team));
+    rows.sort((a, b) => {
+      if (state.key === "salary" || state.key === "fmv") {
+        const missing = Number(a[state.key] == null) - Number(b[state.key] == null);
+        if (missing) return missing;
+      }
+      return compare(a, b);
+    });
     document.getElementById("count").textContent = `${rows.length}`;
     tbody.innerHTML = rows.map((p) => `<tr data-id="${p.id}">
       <td class="dim">${rank.get(p.id) ?? ""}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
-      <td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
+      <td class="big">${sg(p.avpm)}</td>
+      ${showSalary ? `<td>${money(p.salary)}</td>` : ""}
+      ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}
+      <td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
       <td class="hide-sm ${tone(p.box)}">${sg(p.box)}</td><td class="hide-sm ${tone(p.onoff)}">${sg(p.onoff)}</td><td class="hide-sm">${fx(p.min)}</td>
-      <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("") || `<tr><td colspan="11" class="l dim">NO PLAYERS MATCH</td></tr>`;
+      <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp hide-sm">${spark(p.spark)}</td></tr>`).join("") || `<tr><td colspan="${11 + Number(showSalary) + Number(showFMV)}" class="l dim">NO PLAYERS MATCH</td></tr>`;
   };
   render();
   sortable(document.getElementById("board"), state, render);
@@ -322,10 +340,9 @@ const injuryPanel = (ir) => {
   const out = ir.status === "awaiting_return";
   const tip = out
     ? "He missed the team's latest game with an injury. Team ratings give him no minutes until he plays; his own rating is unchanged."
-    : "For his first 20 games back, the box prior gets a small adjustment fitted on past returns. On/off is untouched, and the adjustment ends after 20 games.";
+    : "The first 20 games back are marked for context. Returning from injury does not adjust AvPM.";
   return `<section class="p"><h2>Injury ${info(tip)}<span class="ctl dim">${out ? "Out" : `Game ${ir.appearances_since} Of 20 Back`}</span></h2>
-    <div class="help"><p class="w">${esc(injuryText(ir.last_reported_reason))}</p>${out ? `<p class="dim">No Adjustment Until He Plays.</p>` : ""}</div>
-    ${out ? "" : `<dl class="kv"><div><dt>BOX O ADJ</dt><dd class="${tone(ir.box_offense_adjustment)}">${sg(ir.box_offense_adjustment)}</dd></div><div><dt>BOX D ADJ</dt><dd class="${tone(ir.box_defense_adjustment)}">${sg(ir.box_defense_adjustment)}</dd></div></dl>`}</section>`;
+    <div class="help"><p class="w">${esc(injuryText(ir.last_reported_reason))}</p></div></section>`;
 };
 
 async function playerView(id, tab = "overview", query = "") {
@@ -340,7 +357,7 @@ async function playerView(id, tab = "overview", query = "") {
 
   const hero = `<section class="p hero">
     <div class="ph"><div class="mug"><img src="${headshot(p.id)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"></div>
-      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p>${bioLine ? `<p class="dim">${bioLine}</p>` : ""}${injuryTag(n.injury_return)}</div></div>
+      <div><h1>${esc(p.name)}</h1><p><a href="#/teams/${p.team}">${esc(TEAM_NAMES[p.team] || p.team)}</a> · ${rank ? `#${rank} Of ${pool.length}` : "Outside Rotation"} · ${n.gp} GP</p>${bioLine ? `<p class="dim">${bioLine}</p>` : ""}${!asOf && n.fmv != null ? `<p class="w">Est. fair market salary: ${money(n.fmv)}/yr ${info(FMV_NOTE)}</p>` : ""}${injuryTag(n.injury_return)}</div></div>
     <div class="quote"><span class="v ${tone(n.avpm)}">${sg(n.avpm)}</span><span class="r">AvPM</span></div>
     <dl class="kv strip">
       <div><dt>OFF</dt><dd class="${tone(n.o)}">${sg(n.o)}</dd></div><div><dt>DEF</dt><dd class="${tone(n.d)}">${sg(n.d)}</dd></div>
@@ -904,6 +921,7 @@ async function filmView(query = "") {
 
 async function methodView() {
   const meta = await load("meta.json");
+  const fit = meta.fmv_calibration;
   const rep = meta.report;
   const rows = Object.entries(rep.projection_rmse);
   const kept = { decay: "FADE", kalman: "KALMAN", linear: "MIX", gbdt: "BOOST" };
@@ -920,6 +938,10 @@ async function methodView() {
   const block = (title, body) => `<section class="p"><h2>${title}</h2><div class="help">${body}</div></section>`;
   app.innerHTML = `${block("Method", `
       <p><b>AvPM</b> (Avyay Plus-Minus) is the points per 100 possessions a player is expected to add over an average player in his <i>next</i> game, offense plus defense. It's a forecast, not a season summary: it moves every night as games come in.</p>
+      <p><b>REAL SALARY</b> is this season’s contract salary from Basketball Reference. A dash means no match. <b>AvPM SALARY</b> estimates the annual value of a full season in the projected role. It doesn’t predict missed games or limit a player’s value to a maximum contract.</p>
+      <p>We assume five replacements trail an average lineup by 10 points per 100 possessions. That puts replacement at −2 AvPM. We weight each player’s impact above replacement by playing time: <b>x = max(AvPM + 2, 0) × projected minutes / 48</b>.</p>
+      <p>Everyone starts at the 10th-percentile salary. We split the remaining matched payroll in proportion to <b>x² / (x + k)</b>. Zero impact earns just the base. This curve gives less weight to small contributions and approaches a straight line for stars.</p>
+      <p>We sort estimated and actual salaries separately, then fit k from 0 to 10 to minimize squared differences in log salary at each rank. The same curve applies to unmatched players. We need at least 300 matches and don’t show estimates on past dates.${!asOf && fit?.k != null ? ` This build: ${fit.matches} matches, k = ${fx(fit.k, 3)}. AvPM Salary = ${money(fit.floor)} + ${money(fit.multiplier)} × x² / (x + k).` : ""}</p>
       <p>It started as a rebuild of <a class="amb" href="https://www.darko.app/about" target="_blank" rel="noopener">DARKO</a>, Kostya Medvedovsky's Daily Adjusted and Regressed Kalman Optimized projections, following his published method, and has since moved away from it where tests on future games said to. The original design is his; any errors here are this site's.</p>`)}
   <div class="grid two">
     ${block("1 · Box Projections", `
@@ -939,7 +961,7 @@ async function methodView() {
   ${block("3 · Injuries &amp; Availability", `
       <p>Injury data is the NBA's own box-score code for every listed player who didn't play: injury, rest, G League, personal, or coach's decision. Nothing is scraped from news, and a gap in games alone is never read as an injury.</p>
       <p><b>RATINGS</b> Missed games don't move a player's AvPM; there's no game to learn from. The filters only see games he played, and the Kalman filter's uncertainty grows while he sits, so his first games back count for more.</p>
-      <p><b>RETURNS</b> For the first 20 games after an injury-coded absence with the same team, the box half of his rating gets a small adjustment, fitted on returns before 2025-26 from his prior, recent minutes and box rates, form, experience and time off. It's usually a few tenths of a point, it is not diagnosis-specific, on/off is never touched, and a player still out gets no adjustment. The player page shows the report and the adjustment.</p>
+      <p><b>RETURNS</b> The player page marks the first 20 games back after an injury absence with the same team. The report is context only: there is no return adjustment to AvPM.</p>
       <p><b>TEAM MINUTES</b> A player's minutes are his average over his last 5 games <i>available</i>: injury, rest and G League games are skipped, so a starter back from injury returns at his usual minutes, while a coach's-decision DNP counts as zero. Anyone who missed the team's latest game counts as out until he plays again.</p>
       <p><b>GAME NIGHT</b> Game pages use the official inactive list instead: tonight's inactive players get no minutes, and the rest are refitted to 240. The live rotation model also scores the gap between the team at full strength and the team that's dressed.</p>
       <p class="dim">Report text is grouped by body region and condition (adapted from the IOC 2020 injury surveillance framework) for research on return timing; those return forecasts are not yet used in any rating.</p>`)}

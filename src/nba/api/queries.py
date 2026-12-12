@@ -47,7 +47,9 @@ OLD_TEAM_NAMES = {
 }
 NAMED_UNTIL = {"CHA": ("2013-14", "Charlotte Bobcats")}
 ROTATION_GAMES, ROTATION_MINUTES = 5, 15  # the site's "rotation player" cut
-PLAYER_SORTS = ("avpm", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team")
+PLAYER_SORTS = (
+    "avpm", "salary", "fmv", "o", "d", "box", "onoff", "min", "gp", "d30", "name", "team"
+)
 RAPM_SORTS = ("rapm", "o", "d", "poss", "name", "team")
 MAX_ROWS = 1000
 SNAPSHOTS = 4  # past dates whose pages are kept
@@ -189,6 +191,12 @@ def method(s: Store) -> dict:
     return {
         "avpm": "Avyay Plus-Minus: points per 100 possessions a player adds vs. an average "
         "player, going into his next game. Offense + defense.",
+        "fmv": "Estimated annual fair market salary in USD, not actual pay. Latest only. "
+        "x = max(AvPM + 2, 0) * projected minutes / 48. Salary = floor + multiplier * "
+        "x² / (x + k), with zero impact worth the floor. On 300+ current-season matches, "
+        "floor is the 10th percentile and multiplier preserves total payroll. Fit k (0–10) "
+        "by minimizing squared log salary errors at equal ranks. No salary ceiling.",
+        "fmv_calibration": s.load("meta.json").get("fmv_calibration"),
         "box": "Box AvPM: the projected box score turned into points with weights fit to "
         "three-season RAPM.",
         "onoff": "On/Off AvPM: RAPM from play-by-play, a rating per season tied to the "
@@ -239,6 +247,11 @@ def players(
         and (not team or p["team"] == team.upper())
         and (not q or fold(q) in fold(p["name"]))
     ]
+    # A date at or after the last game aliases today's pages, but contracts may be newer.
+    if date:
+        for row in rows:
+            row.pop("salary", None)
+            row.pop("fmv", None)
     return _page(_sort(rows, sort, order, PLAYER_SORTS), limit, offset)
 
 
@@ -275,7 +288,7 @@ def player(
     out = {
         **{k: p[k] for k in ("id", "name", "team")},
         "rank": _ranks(everyone).get(pid),
-        "now": p["now"],
+        "now": {k: v for k, v in p["now"].items() if not date or k != "fmv"},
         "d30": row.get("d30"),
         "last": row.get("last"),
         "projections": p["proj"],

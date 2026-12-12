@@ -23,6 +23,7 @@ def _player(pid, name, team, avpm, gp=10, minutes=30.0):
 def _page(p):
     now = {"avpm": p["avpm"], "o": p["o"], "d": p["d"], "box_o": 1, "box_d": 1, "onoff_o": 1,
            "onoff_d": 1, "wo": 0.5, "wd": 0.5, "poss": 5000, "gp": p["gp"]}  # fmt: skip
+    now["fmv"] = p["fmv"]
     game = {"date": "2026-11-20", "season": 2027, "opp": "BOS", "home": True, "min": 30, "pts": 20, "fg2m": 5,
             "fg2a": 9, "fg3m": 2, "fg3a": 5, "ftm": 4, "fta": 4, "oreb": 1, "dreb": 6, "ast": 3,
             "stl": 1, "blk": 1, "tov": 2, "pf": 2, "plus_minus": 5, "avpm": p["avpm"]}  # fmt: skip
@@ -49,6 +50,9 @@ def store(tmp_path):
         _player(3, "Jaylin Williams", "OKC", -1.0),
         _player(4, "Deep Bench", "DEN", 9.0, gp=2, minutes=4.0),  # not a rotation player
     ]
+    for p in players:
+        p["salary"] = {1: 40_000_000, 3: 2_000_000}.get(p["id"])
+        p["fmv"] = p["id"] * 1_000_000
     data = tmp_path / "site" / "data"
     (data / "players").mkdir(parents=True)
     (data / "players.json").write_text(json.dumps(players))
@@ -183,6 +187,15 @@ def test_rotations_pick_a_game_by_date(store):
 
 
 def test_leaderboard_scope_filters_and_sorting(store):
+    for order, ids in [("desc", [1, 3, 2]), ("asc", [3, 1, 2])]:
+        actual = get(store, "/api/players", sort="salary", order=order)[1]["rows"]
+        assert [r["id"] for r in actual] == ids
+    assert "salary" not in get(store, "/api/players", date="2026-11-25")[1]["rows"][0]
+    priced = get(store, "/api/players", sort="fmv")[1]["rows"]
+    assert [r["id"] for r in priced] == [3, 2, 1]
+    assert get(store, "/api/players/3")[1]["now"]["fmv"] == priced[0]["fmv"]
+    assert "fmv" not in get(store, "/api/players", date="2026-11-25")[1]["rows"][0]
+    assert "fmv" not in get(store, "/api/players/3", date="2026-11-25")[1]["now"]
     rotation = get(store, "/api/players")[1]
     assert [r["id"] for r in rotation["rows"]] == [1, 2, 3]  # Deep Bench is not rotation
     everyone = get(store, "/api/players", scope="all")[1]

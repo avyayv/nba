@@ -21,7 +21,6 @@ import pandas as pd
 from nba.algorithms.avpm import ONOFF_PRIOR, BoxModel, blend_avpm
 from nba.algorithms.filters import EPOCH, build_panel, stat_data
 from nba.algorithms.projections import StatParams, feature_grid
-from nba.algorithms.return_calibration import apply_return_calibration
 from nba.algorithms.season_rapm import fit_season_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
@@ -33,7 +32,7 @@ RECOMPUTE_RECENT_DATES = 3  # late games may have been missing when these were c
 
 
 def compute_history(
-    history, spec: dict, blenders: dict, as_of: pd.Timestamp, db=None, injury_boxes=None
+    history, spec: dict, blenders: dict, as_of: pd.Timestamp, db=None
 ) -> pd.DataFrame:
     """One row per (player, game) plus one per player for ``as_of`` (``game_id`` empty)."""
     box = history.box[pd.to_datetime(history.box["game_date"]) <= as_of].reset_index(drop=True)
@@ -91,8 +90,6 @@ def compute_history(
         played = pd.to_numeric(cells[col]).fillna(0)
         cells[side] = played.groupby(cells["player_id"]).cumsum() - played
 
-    apply_return_calibration(cells, box, spec["box"], injury_boxes)
-
     onoff = _onoff_snapshots(history, as_of, db)
     cells = pd.merge_asof(
         cells.sort_values("date"),
@@ -116,9 +113,8 @@ def compute_history(
         .reset_index(drop=True)
     )
     # Projected minutes for a game he played in assume everyone else who played is there
-    # too, so a team's projections add up to 240. This runs last, after Box AvPM and the
-    # return adjustment, which keep using his own minutes level. Today's row has no
-    # lineup yet and is left alone.
+    # too, so a team's projections add up to 240. Box AvPM uses his own minutes level,
+    # so fit minutes last. Today's row has no lineup yet and is left alone.
     out["minutes"] = _fit_game_minutes(out, game_mask=~out["is_today"])
     return out.drop(columns="row")
 

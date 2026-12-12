@@ -25,11 +25,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from nba.algorithms.fair_value import fair_values
 from nba.algorithms.rapm import fit_rapm
 from nba.algorithms.stats import STATS
 from nba.algorithms.stints import Stints
 from nba.data import store
 from nba.data.games import season_of
+from nba.data.injuries import injury_absences, return_windows
 from nba.data.seasons import format_season
 from nba.web.teams import build_rotations, build_teams
 
@@ -59,6 +61,17 @@ BOX_LOG_COLS = [
 ]
 
 
+def _salaries(db, season, as_of):
+    if not store.has_table(db, "contracts"):
+        return pd.Series(dtype=float)
+    return db.execute(
+        "SELECT player_id, max(salary) AS salary FROM contracts "
+        "WHERE season = ? AND as_of <= ? AND player_id IS NOT NULL AND salary > 0 "
+        "GROUP BY player_id",
+        [season, str(as_of)],
+    ).df().set_index("player_id").salary
+
+
 def build_site(
     out_dir: Path,
     db,
@@ -67,6 +80,7 @@ def build_site(
     history,
     report: dict,
     model_fitted: str | None = None,
+    injury_boxes: Path | None = None,
 ) -> None:
     """Write the site's pages and the published tables to the database ``db`` (a writer
     connection), and the front end to ``out_dir``. Finished seasons' RAPM is kept in the
@@ -83,6 +97,10 @@ def build_site(
     season = int(games["season"].max())
     through = str(pd.Timestamp(games["date"].max()).date())
 
+    salaries = _salaries(db, season, as_of).astype("Int64")
+    values, calibration = fair_values(current, salaries)
+    current = current.assign(salary=salaries, fmv=values)
+
     rotation = current[
         (current["proj_minutes"] >= ROTATION_MINUTES) & (current["games_this_season"] >= 3)
     ]
@@ -98,17 +116,24 @@ def build_site(
     month_ago = pd.Timestamp(as_of) - pd.Timedelta(days=30)
     by_player = dict(tuple(cells.groupby("player_id", sort=False)))
     box_by_player = dict(tuple(history.box.groupby("player_id", sort=False)))
+    reports = {}
+    if injury_boxes is not None:
+        game_days = games.groupby("game_id")["date"].first()
+        reports = injury_absences(injury_boxes, game_days.to_dict())
     players = []
     for pid, row in current.iterrows():
         series = by_player[pid]
         before = series[series["date"] <= month_ago]
         delta = float(row["avpm"] - before["avpm"].iloc[-1]) if len(before) else None
+        fmv = None if pd.isna(row["fmv"]) else int(row["fmv"])
         players.append(
             {
                 "id": int(pid),
                 "name": row["name"],
                 "team": row["team"],
                 "avpm": _r(row["avpm"]),
+                "salary": None if pd.isna(row["salary"]) else int(row["salary"]),
+                "fmv": fmv,
                 "o": _r(row["o_avpm"]),
                 "d": _r(row["d_avpm"]),
                 "box": _r(row["box_o"] + row["box_d"]),
@@ -123,6 +148,9 @@ def build_site(
             }
         )
         page = _player_page(pid, row, series, box_by_player[pid], percentiles, league, rapm_by)
+        page["now"]["fmv"] = fmv
+        if pid in reports:
+            page["now"].update(_return_context(series, reports[pid]))
         pages[f"players/{int(pid)}.json"] = page
         seasons_rows += [{"player_id": int(pid), **x} for x in page["seasons"]]
     players.sort(key=lambda p: -p["avpm"])
@@ -165,6 +193,7 @@ def build_site(
             for s in STATS
         ],
         "report": report,
+        "fmv_calibration": calibration,
         "model_fitted": model_fitted,
     }
     pages["meta.json"] = meta
@@ -181,21 +210,17 @@ def build_site(
     tmp.rename(out_dir)
 
 
-def _return_context(series):
-    now = series[series["is_today"]]
-    if now.empty or "return_stage" not in now:
+def _return_context(series, reports):
+    games = series[~series.is_today & (pd.to_numeric(series.game_minutes) > 0)]
+    windows = return_windows(games, series[series.is_today], reports)
+    if len(games) not in windows:
         return {}
-    r = now.iloc[-1]
-    stage = int(r["return_stage"])
-    if stage == -1:
-        return {}
+    stage, reason = windows[len(games)]
     return {
         "injury_return": {
             "status": "awaiting_return" if stage == -2 else "returned",
             "appearances_since": None if stage == -2 else stage,
-            "last_reported_reason": r["injury_note"] or None,
-            "box_offense_adjustment": _r(r["return_box_o"], 3),
-            "box_defense_adjustment": _r(r["return_box_d"], 3),
+            "last_reported_reason": reason or None,
         }
     }
 
@@ -220,7 +245,6 @@ def _player_page(
             "avpm": _r(row["avpm"]),
             "o": _r(row["o_avpm"]),
             "d": _r(row["d_avpm"]),
-            **_return_context(series),
             "box_o": _r(row["box_o"]),
             "box_d": _r(row["box_d"]),
             "onoff_o": _r(row["onoff_o"]),

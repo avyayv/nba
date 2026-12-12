@@ -8,9 +8,8 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
-
-from nba.algorithms.injury_groups import classify
-from nba.algorithms.injury_return_curve import HORIZON, ReturnCurve
+from injury_groups import classify
+from injury_return_curve import HORIZON, ReturnCurve
 
 OUT = Path("research/medical-group-results")
 

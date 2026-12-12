@@ -1,4 +1,4 @@
-"""Check runtime corrections against an independent ridge fit on held-out games."""
+"""Check the retired corrections against an independent ridge fit on held-out games."""
 
 import json
 import sys
@@ -7,10 +7,9 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+from return_calibration import WEIGHTS, apply_return_calibration
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
-
-from nba.algorithms.return_calibration import WEIGHTS, apply_return_calibration
 
 
 def replay(dbpath, output):
