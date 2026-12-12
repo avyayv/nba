@@ -12,10 +12,10 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+from return_calibration import apply_return_calibration
 
 from nba.algorithms.avpm import BoxModel
 from nba.algorithms.profile_curves import expected_error, score_range
-from nba.algorithms.return_calibration import apply_return_calibration
 from nba.algorithms.stats import STATS, observations
 
 OUT = Path("output")

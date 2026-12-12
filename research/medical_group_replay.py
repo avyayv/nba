@@ -8,10 +8,10 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+from injury_groups import classify
+from return_calibration import INTERCEPT, WEIGHTS
 
-from nba.algorithms.injury_groups import classify
 from nba.algorithms.profile_curves import expected_error
-from nba.algorithms.return_calibration import INTERCEPT, WEIGHTS
 
 OUT = Path("output/medical-groups")
 OUT.mkdir(exist_ok=True)

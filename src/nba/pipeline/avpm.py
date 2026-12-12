@@ -312,9 +312,7 @@ def update(
     spec, blenders = load_model(model_dir)
     history = load_history(client, spec["since"])
     as_of = as_of or pd.Timestamp.today().normalize()
-    cells = compute_history(
-        history, spec, blenders, as_of, getattr(client, "db", None), client.cache_dir / "boxscore"
-    )
+    cells = compute_history(history, spec, blenders, as_of, getattr(client, "db", None))
 
     now = cells[cells["is_today"]].set_index("player_id")
     games = cells[~cells["is_today"]]

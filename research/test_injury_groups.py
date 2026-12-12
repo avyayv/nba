@@ -1,4 +1,4 @@
-from nba.algorithms.injury_groups import classify
+from injury_groups import classify
 
 
 def test_named_structure_does_not_imply_tear_or_identify_an_unrelated_procedure():

@@ -97,7 +97,10 @@ def _run(args, client: NBAClient, db) -> int:
             contracts.fetch(client.cache_dir)
         people.write_tables(db, client.cache_dir)
         report = json.loads((model_dir / "report.json").read_text())
-        build_site(Path(args.site_dir), db, ratings, cells, history, report, fitted_on(model_dir))
+        build_site(
+            Path(args.site_dir), db, ratings, cells, history, report, fitted_on(model_dir),
+            injury_boxes=client.cache_dir / "boxscore",
+        )
         log.info("built the site: pages in %s, front end in %s", args.db, args.site_dir)
 
     regulars = ratings[ratings["games_this_season"] >= args.min_games]

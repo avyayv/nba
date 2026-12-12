@@ -1,25 +1,16 @@
-"""Injury status for player pages. The frozen box adjustment is for research replays only.
+"""Replay the retired box adjustment for historical comparisons."""
 
-Only an explicitly injury-coded missed game starts a spell. A gap alone isn't evidence.
-Missing source data or a new box mapping leaves the original scores intact. No forecast
-of participation. A pending absence is shown as context, not scored as a return.
-"""
-
-import gzip
 import hashlib
 import json
-from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from nba.algorithms.avpm import BoxModel, box_features
 from nba.algorithms.stats import STATS, observations
+from nba.data.injuries import injury_absences, return_windows
 
-RETURN_GAMES = 20
 RECENT_GAMES = 10
-MAX_PREVIEW_GAP = np.timedelta64(7, "D")
 FIRST_FORECAST = np.datetime64("2025-10-01")
 BOX_HASH = "aad772dc394965aa3fc424a639a6d1e50eedee2ed32c89706ca8625c9ea63b39"
 
@@ -52,68 +43,6 @@ WEIGHTS = {
     "rate_fg3_value": (0.030778781361720686, 0.0053931434412264525),
     "rate_ft_value": (0.06328337469289973, -0.005894501034635523),
 }
-
-
-def injury_absences(raw, game_days):
-    """Index completed, usable regular-season games by numeric player id."""
-    result = defaultdict(list)
-    for path in sorted(Path(raw).glob("002*.json.gz")):
-        gid = path.name.split(".")[0]
-        day = game_days.get(gid)
-        if day is None:
-            continue
-        with gzip.open(path) as fp:
-            g = json.load(fp)["game"]
-        if g.get("gameId") != gid:
-            continue
-        for side in ("homeTeam", "awayTeam"):
-            team = g[side]["teamTricode"]
-            for p in g[side]["players"]:
-                if str(p.get("played")) == "0" and (p.get("notPlayingReason") or "").endswith(
-                    "_INJURY"
-                ):
-                    result[int(p["personId"])].append(
-                        (
-                            np.datetime64(day, "D"),
-                            team,
-                            (p.get("notPlayingDescription") or "").strip(),
-                        )
-                    )
-    return result
-
-
-def _return_windows(games, today, absences):
-    """Map appearance positions to (stage, reason); -2 denotes an unscored pending return."""
-    dates = games.date.to_numpy(dtype="datetime64[D]")
-    teams = games.team.to_numpy()
-    seasons = games.season.to_numpy()
-    count = len(games)
-    as_of = None if today.empty else np.datetime64(today.date.iloc[0], "D")
-    starts = {}
-    for missed, team, reason in sorted(absences):
-        after = int(dates.searchsorted(missed))
-        if after == 0 or teams[after - 1] != team:
-            continue
-        if after < count and (dates[after] == missed or teams[after] != team):
-            continue
-        if after == count and (as_of is None or missed > as_of):
-            continue
-        starts[after] = reason  # consecutive injury DNPs: retain the latest description
-
-    windows = {}
-    for start, reason in starts.items():
-        if start == count:
-            windows[count] = (-2, reason)
-            continue
-        for pos in range(start, min(start + RETURN_GAMES, count + 1)):
-            if pos == count and (as_of is None or as_of - dates[-1] > MAX_PREVIEW_GAP):
-                break
-            last_game = min(pos, count - 1)
-            if teams[last_game] != teams[start] or seasons[last_game] != seasons[start]:
-                break
-            if (as_of if pos == count else dates[pos]) >= FIRST_FORECAST:
-                windows[pos] = (pos - start, reason)  # newer spells replace older ones
-    return windows
 
 
 def _recent_rates(box_games, positions, fallback):
@@ -166,39 +95,33 @@ def _score(model, projections, box_games, positions):
     return features[list(WEIGHTS)].to_numpy() @ np.array(list(WEIGHTS.values())) + INTERCEPT
 
 
-def annotate_returns(cells, box, raw):
-    """Attach report context without changing any rating or projection."""
-    _annotate(cells, box, raw, model=None)
-
-
 def apply_return_calibration(cells, box, spec, raw):
-    """Reproduce the retired adjustment for research replays only."""
     cells["return_box_o"] = cells["return_box_d"] = 0.0
-    if hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest() != BOX_HASH:
-        raw = None
-    _annotate(cells, box, raw, BoxModel.from_dict(spec) if raw is not None else None)
-
-
-def _annotate(cells, box, raw, model):
     cells["return_stage"] = -1
     cells["injury_note"] = ""
-    if raw is None:
+    if (
+        raw is None
+        or hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest() != BOX_HASH
+    ):
         return
+    model = BoxModel.from_dict(spec)
     game_days = box.loc[box.minutes > 0].groupby("game_id").game_date.first()
     absences = injury_absences(raw, game_days.to_dict())
     for pid, player in cells[cells.player_id.isin(absences)].groupby("player_id", sort=False):
         games = player[~player.is_today & (pd.to_numeric(player.game_minutes) > 0)]
         today = player[player.is_today]
-        windows = _return_windows(games, today, absences[pid])
+        windows = return_windows(games, today, absences[pid])
         if not windows:
             continue
         projections = pd.concat([games, today])
+        dates = projections.date.to_numpy(dtype="datetime64[D]")
         positions = np.array(sorted(windows))
+        positions = positions[dates[positions] >= FIRST_FORECAST]
+        if not len(positions):
+            continue
         indices = projections.index[positions]
         cells.loc[indices, "return_stage"] = [windows[p][0] for p in positions]
         cells.loc[indices, "injury_note"] = [windows[p][1] for p in positions]
-        if model is None:
-            continue
         active = positions[[windows[p][0] >= 0 for p in positions]]
         if len(active):
             delta = _score(model, projections, box.iloc[games.row.to_numpy(int)], active)
