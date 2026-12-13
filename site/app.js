@@ -217,9 +217,12 @@ async function playersView() {
   const players = await playersLoad;
   const showSalary = !asOf && players.some((p) => p.salary != null);
   const showFMV = !asOf && players.some((p) => p.fmv != null);
+  // Surplus: AvPM Salary minus Real Salary, latest build only (no salaries on past dates).
+  const showSurplus = showSalary && showFMV;
+  for (const p of players) p.surplus = p.fmv != null && p.salary != null ? p.fmv - p.salary : null;
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
   const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
-  const state = { scope: "rot", team: "", key: "avpm", desc: true };
+  const state = { view: "board", scope: "rot", team: "", key: "avpm", desc: true };
   const movers = rot.filter((p) => p.d30 != null).sort((a, b) => b.d30 - a.d30);
   const bins = new Map();
   for (const p of rot) { const b = Math.max(-5, Math.min(9, Math.floor(p.avpm))); bins.set(b, (bins.get(b) || 0) + 1); }
@@ -228,15 +231,10 @@ async function playersView() {
   app.innerHTML = `<div class="grid">
     <section class="p">
       <h2>1) Players
-        <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
+        <span class="ctl">${showSurplus ? tabs("view", [["board", "Board"], ["surplus", "Surplus"]], state.view) : ""}${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
         <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
-      <div class="scroll player-board" role="region" aria-label="Player leaderboard" tabindex="0"><table class="t" id="board"><thead><tr>
-        <th title="AvPM rank">#</th>${th("name", "Name", "l player-name")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}
-        ${th("o", "Off")}${th("d", "Def")}${th("onoff", "On/Off")}${th("min", "Min")}${th("d30", "30D")}<th class="l">Trend</th>
-        ${showSalary ? th("salary", "Real<br>Salary") : ""}
-        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}
-      </tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="scroll player-board" role="region" aria-label="Player leaderboard" tabindex="0"><table class="t" id="board"><thead></thead><tbody id="rows"></tbody></table></div>
     </section>
     <div class="stack">
       ${asOf ? "" : `<section class="p"><h2>2) Latest Film <span class="ctl"><a class="tabs" href="#/film"><button type="button" tabindex="-1">Film Room</button></a></span></h2>
@@ -256,12 +254,20 @@ async function playersView() {
 
   const board = document.getElementById("board");
   const tbody = board.tBodies[0];
+  const fmvTh = `<th data-k="fmv"><button type="button">AvPM Salary</button>${info(FMV_NOTE)}</th>`;
+  const head = () => {
+    const lead = `<th title="AvPM rank">#</th>${th("name", "Name", "l player-name")}${th("team", "Tm", "l")}`;
+    board.tHead.innerHTML = `<tr>${lead}${state.view === "surplus"
+      ? `${th("salary", "Real Salary")}${fmvTh}${th("surplus", "Surplus")}`
+      : `${th("avpm", "AvPM")}${th("o", "Off")}${th("d", "Def")}${th("onoff", "On/Off")}${th("min", "Min")}${th("d30", "30D")}<th class="l">Trend</th>
+        ${showSalary ? th("salary", "Real Salary") : ""}${showFMV ? fmvTh : ""}`}</tr>`;
+  };
   const render = () => {
     const { key, desc } = state;
     const compare = by(key, desc);
     const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team));
     rows.sort((a, b) => {
-      if (key === "salary" || key === "fmv") {
+      if (key === "salary" || key === "fmv" || key === "surplus") {
         const missing = Number(a[key] == null) - Number(b[key] == null);
         if (missing) return missing;
       }
@@ -270,14 +276,21 @@ async function playersView() {
     document.getElementById("count").textContent = `${rows.length}`;
     tbody.innerHTML = rows.map((p) => `<tr data-id="${p.id}">
       <td class="dim">${rank.get(p.id) ?? ""}</td><td class="l w player-name"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
-      <td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
+      ${state.view === "surplus" ? `<td>${money(p.salary)}</td><td class="w">${money(p.fmv)}</td><td class="${tone(p.surplus)}">${sgMoney(p.surplus)}</td></tr>` : `<td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
       <td class="${tone(p.onoff)}">${sg(p.onoff)}</td><td>${fx(p.min)}</td>
       <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp">${spark(p.spark)}</td>
       ${showSalary ? `<td>${money(p.salary)}</td>` : ""}
-      ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}</tr>`).join("") || `<tr><td colspan="${board.tHead.rows[0].cells.length}" class="l dim">NO PLAYERS MATCH</td></tr>`;
+      ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}</tr>`}`).join("") || `<tr><td colspan="${board.tHead.rows[0].cells.length}" class="l dim">NO PLAYERS MATCH</td></tr>`;
   };
+  head();
   render();
   sortable(board, state, render);
+  if (showSurplus) onTabs("view", (v) => {
+    Object.assign(state, { view: v, key: v === "surplus" ? "surplus" : "avpm", desc: true });
+    head();
+    render();
+    sortable(board, state, render);
+  });
   goRow(tbody);
   app.querySelectorAll(".stack tbody").forEach(goRow);
   const tops = document.getElementById("tops");
@@ -326,6 +339,7 @@ const ageOn = (born) => {
   return now.getFullYear() - b.getFullYear() - (now < new Date(now.getFullYear(), b.getMonth(), b.getDate()) ? 1 : 0);
 };
 const money = (v) => (v == null ? "–" : `$${(v / 1e6).toFixed(1)}M`);
+const sgMoney = (v) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${money(Math.abs(v))}`);
 const ZONES = [["rim", "RIM", "Under 3 feet"], ["close", "3–10 FT", "3 to 10 feet"], ["mid", "10 FT–ARC", "10 feet out to the arc"], ["fg3", "3PT", "Threes"]];
 
 // Injury reports arrive as free text ("Right Knee; Contusion", "Right Groin tendinitis").
