@@ -219,11 +219,7 @@ async function playersView() {
   const showFMV = !asOf && players.some((p) => p.fmv != null);
   const rot = players.filter((p) => p.gp >= 5 && p.min >= 15);
   const rank = new Map([...rot].sort((a, b) => b.avpm - a.avpm).map((p, i) => [p.id, i + 1]));
-  const state = { scope: "rot", team: "", view: "ratings" };
-  const sorts = {
-    ratings: { key: "avpm", desc: true },
-    salaries: { key: showFMV ? "fmv" : "salary", desc: true },
-  };
+  const state = { scope: "rot", team: "", key: "avpm", desc: true };
   const movers = rot.filter((p) => p.d30 != null).sort((a, b) => b.d30 - a.d30);
   const bins = new Map();
   for (const p of rot) { const b = Math.max(-5, Math.min(9, Math.floor(p.avpm))); bins.set(b, (bins.get(b) || 0) + 1); }
@@ -232,11 +228,15 @@ async function playersView() {
   app.innerHTML = `<div class="grid">
     <section class="p">
       <h2>1) Players
-        ${showSalary || showFMV ? tabs("board-view", [["ratings", "Ratings"], ["salaries", "Salaries"]], state.view) : ""}
         <span class="ctl">${tabs("scope", [["rot", "Rotation"], ["all", "All"]], state.scope)}
         <span class="tabs"><select id="team" aria-label="Team"><option value="">All Teams</option>${Object.keys(TEAM_NAMES).map((t) => `<option value="${t}">${t}</option>`).join("")}</select></span>
         <span id="count" class="dim"></span></span></h2>
-      <div class="scroll player-board"><table class="t" id="board"><thead></thead><tbody id="rows"></tbody></table></div>
+      <div class="scroll player-board" role="region" aria-label="Player leaderboard" tabindex="0"><table class="t" id="board"><thead><tr>
+        <th title="AvPM rank">#</th>${th("name", "Name", "l player-name")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}
+        ${th("o", "Off")}${th("d", "Def")}${th("onoff", "On/Off")}${th("min", "Min")}${th("d30", "30D")}<th class="l">Trend</th>
+        ${showSalary ? th("salary", "Real<br>Salary") : ""}
+        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}
+      </tr></thead><tbody id="rows"></tbody></table></div>
     </section>
     <div class="stack">
       ${asOf ? "" : `<section class="p"><h2>2) Latest Film <span class="ctl"><a class="tabs" href="#/film"><button type="button" tabindex="-1">Film Room</button></a></span></h2>
@@ -256,16 +256,8 @@ async function playersView() {
 
   const board = document.getElementById("board");
   const tbody = board.tBodies[0];
-  const ratings = (p) => `
-    <td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
-    <td class="hide-sm ${tone(p.onoff)}">${sg(p.onoff)}</td><td class="hide-sm">${fx(p.min)}</td>
-    <td class="change ${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp trend">${spark(p.spark)}</td>`;
-  const salaries = (p) => `
-    <td class="hide-sm">${fx(p.min)}</td>
-    ${showSalary ? `<td>${money(p.salary)}</td>` : ""}
-    ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}`;
   const render = () => {
-    const { key, desc } = sorts[state.view];
+    const { key, desc } = state;
     const compare = by(key, desc);
     const rows = players.filter((p) => (state.scope === "all" || rank.has(p.id)) && (!state.team || p.team === state.team));
     rows.sort((a, b) => {
@@ -276,25 +268,16 @@ async function playersView() {
       return compare(a, b);
     });
     document.getElementById("count").textContent = `${rows.length}`;
-    const cells = state.view === "salaries" ? salaries : ratings;
     tbody.innerHTML = rows.map((p) => `<tr data-id="${p.id}">
-      <td class="dim rank">${rank.get(p.id) ?? ""}</td><td class="l w"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
-      <td class="big">${sg(p.avpm)}</td>${cells(p)}</tr>`).join("") || `<tr><td colspan="${board.tHead.rows[0].cells.length}" class="l dim">NO PLAYERS MATCH</td></tr>`;
+      <td class="dim">${rank.get(p.id) ?? ""}</td><td class="l w player-name"><a href="#/player/${p.id}">${esc(p.name)}</a></td><td class="l">${p.team}</td>
+      <td class="big">${sg(p.avpm)}</td><td class="${tone(p.o)}">${sg(p.o)}</td><td class="${tone(p.d)}">${sg(p.d)}</td>
+      <td class="${tone(p.onoff)}">${sg(p.onoff)}</td><td>${fx(p.min)}</td>
+      <td class="${tone(p.d30)}">${sg(p.d30)}</td><td class="l sp">${spark(p.spark)}</td>
+      ${showSalary ? `<td>${money(p.salary)}</td>` : ""}
+      ${showFMV ? `<td class="w">${money(p.fmv)}</td>` : ""}</tr>`).join("") || `<tr><td colspan="${board.tHead.rows[0].cells.length}" class="l dim">NO PLAYERS MATCH</td></tr>`;
   };
-  const switchView = (view) => {
-    state.view = view;
-    const headers = view === "salaries" ? `
-      ${th("min", "Min", "hide-sm")}
-      ${showSalary ? th("salary", "Real<br>Salary") : ""}
-      ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}` : `
-      ${th("o", "Off")}${th("d", "Def")}${th("onoff", "On/Off", "hide-sm")}
-      ${th("min", "Min", "hide-sm")}${th("d30", "30D", "change")}<th class="l trend">Trend</th>`;
-    board.tHead.innerHTML = `<tr><th class="rank" title="AvPM rank">#</th>${th("name", "Name", "l")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}${headers}</tr>`;
-    sortable(board, sorts[view], render);
-    render();
-  };
-  switchView(state.view);
-  if (showSalary || showFMV) onTabs("board-view", switchView);
+  render();
+  sortable(board, state, render);
   goRow(tbody);
   app.querySelectorAll(".stack tbody").forEach(goRow);
   const tops = document.getElementById("tops");

@@ -91,11 +91,7 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 .tabs input::placeholder { color: #5d6e90; text-transform: none; }
 
 /* Tables */
-.player-board { container-type: inline-size; }
-@container (max-width: 780px) { #board .trend { display: none; } }
-@container (max-width: 650px) { #board .hide-sm { display: none; } }
-@container (max-width: 410px) { #board .change { display: none; } }
-@container (max-width: 370px) { #board .rank { display: none; } }
+.player-board .player-name { position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 var(--line); }
 .t th { color: var(--dim); font-weight: 400; text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
 .t td { text-align: right; padding: 2px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .t .l { text-align: left; }
@@ -171,6 +167,7 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
   .mug { width: 88px; }
   .ph h1 { font-size: 18px; }
   .hide-sm { display: none; }
+  .player-board .player-name { min-width: min(38vw, 172px); max-width: 172px; }
   #board :is(th, td) { padding-inline: 4px; }
   #board td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; min-width: 104px; }
 }
