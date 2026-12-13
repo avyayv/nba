@@ -234,8 +234,8 @@ async function playersView() {
       <div class="scroll player-board" role="region" aria-label="Player leaderboard" tabindex="0"><table class="t" id="board"><thead><tr>
         <th title="AvPM rank">#</th>${th("name", "Name", "l player-name")}${th("team", "Tm", "l")}${th("avpm", "AvPM")}
         ${th("o", "Off")}${th("d", "Def")}${th("onoff", "On/Off")}${th("min", "Min")}${th("d30", "30D")}<th class="l">Trend</th>
-        ${showSalary ? th("salary", "Real<br>Salary") : ""}
-        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM<br>Salary</button>${info(FMV_NOTE)}</th>` : ""}
+        ${showSalary ? th("salary", "Real Salary") : ""}
+        ${showFMV ? `<th data-k="fmv"><button type="button">AvPM Salary</button>${info(FMV_NOTE)}</th>` : ""}
       </tr></thead><tbody id="rows"></tbody></table></div>
     </section>
     <div class="stack">

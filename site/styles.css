@@ -231,6 +231,7 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
 
 /* "?" explainers */
 .info { display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid #5d6e90; color: #cfd8ea; font-size: 10px; font-weight: 400; line-height: 1; cursor: help; vertical-align: 1px; }
+.t th .info { margin-left: 5px; }
 .info:hover, .info:focus-visible { background: var(--amb); border-color: var(--amb); color: #000; outline: none; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
