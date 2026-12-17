@@ -178,6 +178,19 @@ class NBAClient:
         path.write_text(json.dumps(games))
         return games
 
+    def video_events(self, game_id: str) -> list[int]:
+        """NBA event URLs use actionNumber, not the sequential actionId."""
+        if self.offline:
+            return []
+        data = self._get(f"{STATS}/playbyplayv3?GameID={game_id}&StartPeriod=0&EndPeriod=0")
+        game = (data or {}).get("game") or {}
+        if game.get("gameId") != game_id or game.get("videoAvailable") != 1:
+            return []
+        return [
+            a["actionNumber"] for a in game["actions"]
+            if a.get("videoAvailable") == 1 and a.get("actionNumber", 0) > 0
+        ]
+
     def stats_game(self, game_id: str) -> dict | None:
         """{"pbp", "box", "misc"} from stats.nba.com for one finished game (``misc`` is
         None before fouls drawn were tracked), or None if it isn't available."""
