@@ -1191,11 +1191,12 @@ async function gameView(id, tab = "overview") {
     return `<section class="p"><h2>Biggest Swings ${info("Plays that moved the win probability most.")}</h2><table class="t"><tbody>
       ${top.map((p) => `<tr><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l wrap">${esc(p.desc)}</td><td class="big">${sg(Math.abs(p.swing) * 100, 0)} ${p.swing > 0 ? g.home.team : g.away.team}</td></tr>`).join("")}</tbody></table></section>`;
   };
+  let events = new Set();
   const playRows = (filter) => {
     let list = [...g.plays].reverse();
     if (filter === "scoring") list = list.filter((p) => p.score);
     if (filter === "swings") list = list.filter((p) => Math.abs(p.swing || 0) >= 0.03);
-    return list.slice(0, 400).map((p) => `<tr${p.score ? "" : ' class="quiet"'}><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l">${p.team || ""}</td><td class="l wrap">${esc(p.desc)}</td>
+    return list.slice(0, 400).map((p) => `<tr${p.score ? "" : ' class="quiet"'}><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l">${p.team || ""}</td><td class="l wrap">${hasVideo(events, p) ? `<a href="${eventUrl(id, p.n)}" target="_blank" rel="noopener noreferrer" title="Watch on NBA.com">▶ ${esc(p.desc)}</a>` : esc(p.desc)}</td>
       <td class="w">${p.sa}-${p.sh}</td><td>${fav(p.wp, g)}</td></tr>`).join("") || `<tr><td class="l dim">Nothing Yet</td></tr>`;
   };
   const hero = () => {
@@ -1264,7 +1265,14 @@ async function gameView(id, tab = "overview") {
         wpChart(chart, g);
       });
     } else resizers = [];
-    if (document.getElementById("pfilter")) onTabs("pfilter", (v) => { filter = v; document.getElementById("plays").innerHTML = playRows(filter); });
+    const rows = document.getElementById("plays");
+    if (rows) {
+      onTabs("pfilter", (v) => { filter = v; rows.innerHTML = playRows(filter); });
+      if (g.status === 3 && !events.size) videoEvents(id).then((available) => {
+        events = available;
+        if (rows.isConnected) rows.innerHTML = playRows(filter);
+      }).catch(() => {});
+    }
     const slot = document.getElementById("whatif");
     if (slot) rotationEditor(slot, editing(), showWhatIf);
   };
