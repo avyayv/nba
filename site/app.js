@@ -964,6 +964,7 @@ async function filmView(query = "") {
     }
     if (!append) { state.offset = 0; shown = []; reelEl.innerHTML = `<p class="msg">SEARCHING…</p>`; }
     const d = await api("/clips", { q: state.q, team: state.team, kind: state.kind, date: state.date, player: state.player, sort: state.sort, limit: 24, offset: state.offset });
+    if (token !== request || !reelEl.isConnected) return;
     shown = shown.concat(remember(d.clips));
     reel = shown;
     reelEl.innerHTML = shown.map(tile).join("") || `<p class="msg">NO CLIPS MATCH</p>`;
