@@ -169,6 +169,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         max_age=10,
     ),
     Endpoint(
+        "/api/games/{game_id}/video",
+        "Play numbers with NBA.com video for this game.",
+        lambda s, game_id: _live(s).video_events(game_id),
+        max_age=300,
+    ),
+    Endpoint(
         "/api/sql",
         "Run one read-only SQL query (DuckDB) against every table; see /api/schema.",
         Q.sql,
