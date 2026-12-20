@@ -37,6 +37,9 @@ class FakeNBA:
     OKC, which has no team page. Player 1 (AvPM +5, 40 minutes a night) may sit out;
     player 3 (AvPM +3, hurt since the first game) may be back."""
 
+    def video_events(self, game_id):
+        return [1]
+
     def __init__(self, status=L.LIVE, star="ACTIVE", back=False):
         players = [_player(1, "Player 1", star), _player(2, "Player 2"), _player(4, "Player 4")]
         players += [_player(pid, f"Player {pid}") for pid in (7, 8, 9, 20)]  # the bench

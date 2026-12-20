@@ -879,6 +879,34 @@ async function rapmView() {
   document.getElementById("q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
 }
 
+const nbaKind = "NBA Plays";
+const eventUrl = (id, n) => `https://www.nba.com/stats/events?GameID=${id}&GameEventID=${n}`;
+async function videoEvents(id) {
+  const { events } = await api(`/games/${id}/video`);
+  return new Set(events);
+}
+const hasVideo = (events, p) => events.has(p.n) && !["period", "game", "timeout", "substitution"].includes(p.type);
+
+async function filmPlays(state) {
+  let { games, date, prev } = await api("/games", { date: state.date });
+  if (!state.date && prev && !games.some((g) => g.status === 3)) {
+    ({ games, date } = await api("/games", { date: prev }));
+  }
+  const finals = games.filter((g) => g.status === 3 && (!state.team || [g.home.team, g.away.team].includes(state.team)));
+  const terms = [state.q, state.player.split(" ").pop()].map((s) => s.toLowerCase());
+  const lists = await Promise.allSettled(finals.map(async (g) => {
+    const [events, game] = await Promise.all([videoEvents(g.id), api(`/games/${g.id}`)]);
+    const matchup = `${g.away.team} @ ${g.home.team}`;
+    return game.plays.filter((p) => hasVideo(events, p) && terms.every((s) => `${matchup} ${p.desc}`.toLowerCase().includes(s)))
+      .map((p) => ({ ...p, matchup, id: g.id, date, time: Date.parse(g.start) + p.t * 1000 }));
+  }));
+  if (lists.length && lists.every((l) => l.status === "rejected")) throw new Error("NBA unavailable");
+  return lists.flatMap((l) => l.value || []).sort((a, b) => state.sort === "oldest" ? a.time - b.time : b.time - a.time);
+}
+const playTile = (p) => `<a class="tile" href="${eventUrl(p.id, p.n)}" target="_blank" rel="noopener noreferrer">
+  <span class="dim">${esc(p.matchup)} · ${day(p.date)} · ${clockText(p.period, p.clock)}</span>
+  <b>▶ ${esc(p.desc)}</b><span class="amb">NBA.com ↗</span></a>`;
+
 async function filmView(query = "") {
   const params = new URLSearchParams(query);
   const state = { q: params.get("q") || "", team: params.get("team") || "", kind: params.get("kind") || "", date: params.get("date") || "", player: params.get("player") || "", sort: params.get("sort") || "newest", offset: 0 };
@@ -889,7 +917,7 @@ async function filmView(query = "") {
     <section class="p"><h2>Film Room <span class="ctl">
         <span class="tabs"><input id="fq" type="search" placeholder="Search Clips" aria-label="Search Clips" value="${esc(state.q)}" autocomplete="off"></span>
         <span class="tabs"><select id="fteam" aria-label="Team">${opt("", "All Teams", state.team)}${Object.keys(TEAM_NAMES).map((t) => opt(t, t, state.team)).join("")}</select></span>
-        <span class="tabs"><select id="fkind" aria-label="Kind">${opt("", "All Kinds", state.kind)}${KINDS.map((k) => opt(k, k, state.kind)).join("")}</select></span>
+        <span class="tabs"><select id="fkind" aria-label="Kind">${opt("", "All Kinds", state.kind)}${[nbaKind, ...KINDS].map((k) => opt(k, k, state.kind)).join("")}</select></span>
         <span class="tabs"><select id="fdate" aria-label="Date">${opt("", "All Dates", state.date)}${summary.dates.map((d) => opt(d, day(d), state.date)).join("")}</select></span>
         ${tabs("fsort", [["newest", "Newest"], ["oldest", "Oldest"], ["shortest", "Shortest"]], state.sort)}
         <span id="fcount" class="dim"></span></span></h2>
@@ -903,10 +931,40 @@ async function filmView(query = "") {
     </div></div>`;
   resizers = [];
   const reelEl = document.getElementById("reel"), more = document.getElementById("fmore");
-  let shown = [];
+  let shown = [], plays = [], request = 0;
   const fetchPage = async (append) => {
+    const token = ++request;
+    more.hidden = true;
+    const nba = state.kind === nbaKind;
+    const shortest = document.querySelector('#fsort [data-v="shortest"]');
+    shortest.disabled = nba;
+    if (nba && state.sort === "shortest") {
+      document.querySelector('#fsort [data-v="newest"]').click();
+      return;
+    }
+    document.querySelector('#fdate option').textContent = nba ? "Latest Final Date" : "All Dates";
+    if (nba) {
+      reel = [];
+      if (!append) {
+        state.offset = 0;
+        reelEl.innerHTML = `<p class="msg">SEARCHING…</p>`;
+        const results = await filmPlays({ ...state }).catch(() => null);
+        if (token !== request || !reelEl.isConnected) return;
+        plays = results || [];
+        document.getElementById("fcount").textContent = `${plays.length}`;
+        if (!plays.length) {
+          reelEl.innerHTML = `<p class="msg">${results ? "NO PLAYS · SELECT A COMPLETED GAME DATE" : "NBA VIDEO UNAVAILABLE"}</p>`;
+          return;
+        }
+      }
+      state.offset += 24;
+      reelEl.innerHTML = plays.slice(0, state.offset).map(playTile).join("");
+      more.hidden = state.offset >= plays.length;
+      return;
+    }
     if (!append) { state.offset = 0; shown = []; reelEl.innerHTML = `<p class="msg">SEARCHING…</p>`; }
     const d = await api("/clips", { q: state.q, team: state.team, kind: state.kind, date: state.date, player: state.player, sort: state.sort, limit: 24, offset: state.offset });
+    if (token !== request || !reelEl.isConnected) return;
     shown = shown.concat(remember(d.clips));
     reel = shown;
     reelEl.innerHTML = shown.map(tile).join("") || `<p class="msg">NO CLIPS MATCH</p>`;
@@ -1023,39 +1081,6 @@ async function gamesView(query = "") {
   }
 }
 
-// Game feeds identify teams by tricode, but NBA Stats requires franchise IDs.
-const NBA_TEAM_IDS = {
-  ATL: 1610612737, BOS: 1610612738, CLE: 1610612739, NOP: 1610612740, CHI: 1610612741,
-  DAL: 1610612742, DEN: 1610612743, GSW: 1610612744, HOU: 1610612745, LAC: 1610612746,
-  LAL: 1610612747, MIA: 1610612748, MIL: 1610612749, MIN: 1610612750, BKN: 1610612751,
-  NYK: 1610612752, ORL: 1610612753, IND: 1610612754, PHI: 1610612755, PHX: 1610612756,
-  POR: 1610612757, SAC: 1610612758, SAS: 1610612759, OKC: 1610612760, TOR: 1610612761,
-  UTA: 1610612762, MEM: 1610612763, WAS: 1610612764, DET: 1610612765, CHA: 1610612766,
-};
-
-function gameVideo(g) {
-  const seasonType = { "002": "Regular Season", "004": "Playoffs", "005": "PlayIn" }[g.id.slice(0, 3)];
-  if (!seasonType || g.status !== 3) return "";
-  const year = Number(g.id.slice(3, 5));
-  const rows = [g.away, g.home].map((s) => {
-    if (!NBA_TEAM_IDS[s.team]) return "";
-    return s.players.filter((p) => p.played).map((p) => {
-      const stats = { STL: p.stl, BLK: p.blk, DREB: p.reb - p.oreb, OREB: p.oreb, AST: p.ast, FGA: p.fga, FG3A: p.fg3a, TOV: p.tov };
-      const links = Object.entries(stats).filter(([, n]) => n > 0).map(([measure, n]) => {
-        const query = new URLSearchParams({
-          CFID: "", CFPARAMS: "", ContextMeasure: measure, EndPeriod: 0, EndRange: Math.max(28800, 28800 + (g.period - 4) * 3000),
-          GameID: g.id, PlayerID: p.id, RangeType: 0, Season: `${2000 + year}-${String(year + 1).padStart(2, "0")}`,
-          SeasonType: seasonType, StartPeriod: 0, StartRange: 0, TeamID: NBA_TEAM_IDS[s.team], flag: 1, sct: "plot", section: "game",
-        });
-        return `<a class="tabs-btn" target="_blank" rel="noopener noreferrer" href="https://www.nba.com/stats/events/?${query.toString().replaceAll("+", "%20")}">${n} ${measure} ↗</a>`;
-      }).join(" ");
-      return links ? `<p>${s.team} · ${esc(p.name)}</p><div style="display:flex;flex-wrap:wrap;gap:4px">${links}</div>` : "";
-    }).join("");
-  }).join("");
-  return rows ? `<details class="p" style="padding:10px"><summary class="amb" style="cursor:pointer">▶ Player video · NBA.com</summary>
-    <p class="dim">Choose a stat to watch and sign in on NBA.com. Clip availability varies.</p>${rows}</details>` : "";
-}
-
 const GAME_TABS = [["overview", "Overview"], ["players", "Players"], ["plays", "Play-By-Play"], ["stats", "Team Stats"], ["odds", "Odds"]];
 
 async function gameView(id, tab = "overview") {
@@ -1099,11 +1124,12 @@ async function gameView(id, tab = "overview") {
     return `<section class="p"><h2>Biggest Swings ${info("Plays that moved the win probability most.")}</h2><table class="t"><tbody>
       ${top.map((p) => `<tr><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l wrap">${esc(p.desc)}</td><td class="big">${sg(Math.abs(p.swing) * 100, 0)} ${p.swing > 0 ? g.home.team : g.away.team}</td></tr>`).join("")}</tbody></table></section>`;
   };
+  let events = new Set();
   const playRows = (filter) => {
     let list = [...g.plays].reverse();
     if (filter === "scoring") list = list.filter((p) => p.score);
     if (filter === "swings") list = list.filter((p) => Math.abs(p.swing || 0) >= 0.03);
-    return list.slice(0, 400).map((p) => `<tr${p.score ? "" : ' class="quiet"'}><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l">${p.team || ""}</td><td class="l wrap">${esc(p.desc)}</td>
+    return list.slice(0, 400).map((p) => `<tr${p.score ? "" : ' class="quiet"'}><td class="l dim">${clockText(p.period, p.clock)}</td><td class="l">${p.team || ""}</td><td class="l wrap">${hasVideo(events, p) ? `<a href="${eventUrl(id, p.n)}" target="_blank" rel="noopener noreferrer" title="Watch on NBA.com">▶ ${esc(p.desc)}</a>` : esc(p.desc)}</td>
       <td class="w">${p.sa}-${p.sh}</td><td>${fav(p.wp, g)}</td></tr>`).join("") || `<tr><td class="l dim">Nothing Yet</td></tr>`;
   };
   const hero = () => {
@@ -1148,7 +1174,7 @@ async function gameView(id, tab = "overview") {
   const body = () => {
     const pre = g.status === 1;
     const rosters = () => (g.away.players.length ? box(g.away) + box(g.home) : expected(g.away) + expected(g.home));
-    if (tab === "players") return `<div class="stack">${gameVideo(g)}${pre ? rosters() : box(g.away) + box(g.home)}</div>`;
+    if (tab === "players") return `<div class="stack">${pre ? rosters() : box(g.away) + box(g.home)}</div>`;
     if (tab === "plays") return playsPanel();
     if (tab === "stats") return `<div class="grid"><div class="stack">${teamStats()}</div><div class="stack">${lineScore()}</div></div>`;
     if (tab === "odds") return odds();
@@ -1172,7 +1198,14 @@ async function gameView(id, tab = "overview") {
         wpChart(chart, g);
       });
     } else resizers = [];
-    if (document.getElementById("pfilter")) onTabs("pfilter", (v) => { filter = v; document.getElementById("plays").innerHTML = playRows(filter); });
+    const rows = document.getElementById("plays");
+    if (rows) {
+      onTabs("pfilter", (v) => { filter = v; rows.innerHTML = playRows(filter); });
+      if (g.status === 3 && !events.size) videoEvents(id).then((available) => {
+        events = available;
+        if (rows.isConnected) rows.innerHTML = playRows(filter);
+      }).catch(() => {});
+    }
     const slot = document.getElementById("whatif");
     if (slot) rotationEditor(slot, editing(), showWhatIf);
   };

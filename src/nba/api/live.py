@@ -423,6 +423,12 @@ class Live:
 
     # --------------------------------------------------------------------- game
 
+    def video_events(self, game_id: str) -> dict:
+        if not any(g["gameId"] == game_id for games in self._schedule().values() for g in games):
+            raise NotFound(f"no game {game_id}")
+        events = self._cached(("video", game_id), 900, lambda: self.client.video_events(game_id))
+        return {"events": events}
+
     def game(self, game_id: str) -> dict:
         """One game: teams, box score, play-by-play, win probability, odds."""
         if not re.fullmatch(r"\d{10}", game_id):
