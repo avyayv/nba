@@ -348,13 +348,34 @@ RAPM, Method and API are linked from the footer.
 
 Games still in progress at midnight are picked up the next night.
 
-To redeploy after code changes:
+### Automatic deploys
+
+Once installed, `deploy/host/nba-deploy.timer` checks public `main` one minute after
+boot and two minutes after each run finishes. The first run deploys the current tip.
+It skips unchanged revisions, 23:00–04:00 Pacific and workers with child processes.
+It never fetches PR heads. Treat merging to main as granting application access to
+production data. Only the API and worker are recreated; nginx stays up.
+
+On the existing Hetzner host, install reviewed, root-owned copies of `Dockerfile`
+and `deploy/docker-compose.yml` in `/etc/nba-deploy/`, `deploy/host/nba-deploy`
+in `/usr/local/sbin/` (0755), and the two units in `/etc/systemd/system/`.
+Changes to these files require manual review and reinstallation. The build uses a
+fresh archive, not the old `app/` checkout. Do not rebuild from that stale directory.
 
 ```sh
-R=/home/avyay/apm.avyayv.com
-rsync -az --delete --exclude .venv --exclude .git --exclude /data --exclude /output --exclude /models ./ hetzner:$R/app/
-ssh hetzner "cd $R && docker compose up -d --build"
+systemd-analyze verify /etc/systemd/system/nba-deploy.{service,timer}
+systemctl daemon-reload
+systemctl enable --now nba-deploy.timer
+journalctl -u nba-deploy.service -n 50
+cat /var/lib/nba-deploy/deployed
 ```
+
+The deploy mirrors `site/` into `site/current/` except for generated `llms.txt`.
+Build failures leave production alone. On rollout or public API/index check failure,
+the service attempts to restore the running image and static snapshot, not database
+writes. Inspect the journal and retained `backup.*` under `/var/lib/nba-deploy/`.
+The failed SHA is skipped until a new commit or manual removal of the `failed`
+marker there. Stop the timer before manual recovery.
 
 ## Python API
 
