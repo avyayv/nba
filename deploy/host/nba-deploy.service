@@ -1,0 +1,15 @@
+[Unit]
+Description=Deploy public NBA main
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+StateDirectory=nba-deploy
+StateDirectoryMode=0700
+ExecStart=/usr/local/sbin/nba-deploy
+TimeoutStartSec=30min
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/avyay/apm.avyayv.com/site

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check NBA main every two minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=5s
+Unit=nba-deploy.service
+
+[Install]
+WantedBy=timers.target

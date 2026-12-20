@@ -1,0 +1,72 @@
+#!/bin/bash
+# Installed separately by an operator. Never source or execute the checkout here.
+set -Eeuo pipefail
+export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 HOME=/var/lib/nba-deploy
+cd "$HOME"
+repo=https://github.com/avyayv/nba.git
+root=/home/avyay/apm.avyayv.com
+image=apm-avyayv-com-app
+compose=(docker compose --env-file /dev/null --project-directory "$root" -p apmavyayvcom -f /etc/nba-deploy/docker-compose.yml)
+head_sha() {
+    git ls-remote --exit-code "$repo" refs/heads/main | cut -f1
+}
+sha=$(head_sha)
+[[ $sha =~ ^[0-9a-f]{40}$ ]]
+if [[ -f failed && $(cat failed) == "$sha" ]]; then exit 0; fi
+if [[ -f deployed && $(cat deployed) == "$sha" ]]; then exit 0; fi
+in_window() {
+    local hour
+    hour=$(TZ=America/Los_Angeles date +%H)
+    (( 10#$hour >= 4 && 10#$hour < 23 ))
+}
+in_window || exit 0
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+git init -q "$work"
+git -C "$work" fetch -q --no-tags --depth=1 "$repo" refs/heads/main
+[[ $(git -C "$work" rev-parse FETCH_HEAD) == "$sha" ]] || exit 0
+# Only export application inputs; reject links and submodules before extraction.
+inputs=(src site deploy/scheduler.py pyproject.toml uv.lock README.md)
+git -C "$work" ls-tree -r FETCH_HEAD -- "${inputs[@]}" > "$work/tree"
+if grep -qvE '^100(644|755) blob ' "$work/tree"; then exit 1; fi
+mkdir "$work/context"
+git -C "$work" archive FETCH_HEAD -- "${inputs[@]}" | tar -x -C "$work/context"
+test -s "$work/context/site/index.html"
+docker build -f /etc/nba-deploy/Dockerfile -t "$image:candidate" "$work/context"
+[[ $(head_sha) == "$sha" ]] || exit 0
+# Don't interrupt the nightly publish, refit or retries.
+in_window || exit 0
+[[ $(docker inspect -f '{{.State.Running}}' apm-avyayv-com-worker) == true ]]
+[[ $(docker top apm-avyayv-com-worker -eo pid | wc -l) -eq 2 ]] || exit 0
+site=$root/site/current
+[[ -d $site && ! -L $site && -f $site/llms.txt && ! -L $site/llms.txt ]]
+test -s "$site/index.html"
+test -s "$root/data/nba.duckdb"
+old=$(docker inspect -f '{{.Image}}' apm-avyayv-com-api)
+[[ $old == "$(docker inspect -f '{{.Image}}' apm-avyayv-com-worker)" ]]
+backup=$(mktemp -d "$HOME/backup.XXXXXXXX")
+cp -a "$site" "$backup/current"
+docker tag "$old" "$image:previous"
+restart() {
+    "${compose[@]}" up -d --no-build --pull never --no-deps --wait --wait-timeout 90 api worker
+}
+rollback() {
+    trap - ERR TERM INT
+    set +e
+    echo "Rolling back $sha to $old; snapshot: $backup" >&2
+    echo "$sha" > failed
+    docker tag "$old" "$image:latest" && restart
+    rsync -rc --delete-after --exclude=/llms.txt "$backup/current/" "$site/"
+    exit 1
+}
+trap rollback ERR TERM INT
+docker tag "$image:candidate" "$image:latest"
+restart
+curl -fsS --retry 10 --retry-all-errors --retry-delay 2 --max-time 10 https://nba.avyayv.com/api/games | grep '"games"' >/dev/null
+rsync -rc --delay-updates --delete-delay --exclude=/llms.txt "$work/context/site/" "$site/"
+curl -fsS --max-time 15 https://nba.avyayv.com/ | cmp - "$work/context/site/index.html"
+echo "$sha" > deployed.tmp
+mv deployed.tmp deployed
+trap - ERR TERM INT
+rm -rf "$backup"
+echo "Deployed $sha"
