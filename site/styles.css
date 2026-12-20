@@ -340,3 +340,15 @@ main { max-width: 1600px; margin: 0 auto; padding-top: 10px; padding-bottom: 24p
   .t.mu td.nm { max-width: 120px; }
   .t.mu td { padding-left: 4px; padding-right: 4px; }
 }
+
+.method { width: min(100%, 740px); min-width: 0; margin: 18px auto; font: 16px/1.65 system-ui, sans-serif; color: var(--w); }
+.method :is(h1,h2,h3,b,.sources) { font-family: 'IBM Plex Mono',monospace; font-weight: 600; line-height: 1.32; }
+.method h1 { font-size: clamp(25px,4vw,36px); margin: 12px 0; }
+.method h2 { margin: 34px 0 16px; background: var(--bar); color: white; padding: 9px 12px; font-size: 20px; }
+.method h3 { margin: 30px 0 10px; font-size: 18px; }
+.method :is(h3,b,strong) { color: var(--amb); }
+.method p { margin: 12px 0; }
+.method :is(b,.sources) { font-size: 13px; }
+.method a { color: var(--o); text-decoration: underline; }
+.method .formula { overflow-x: auto; padding: 10px 0; font-size: clamp(12px,3.7vw,17px); background: var(--panel); }
+.method .katex-display { margin: 0; min-width: max-content; }
